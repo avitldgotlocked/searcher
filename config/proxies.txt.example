@@ -1,0 +1,11 @@
+# Copy to config/proxies.txt (that file is gitignored) or point
+# SEARCHER_PROXY_FILE at another path.
+#
+# Turn proxies on with SEARCHER_PROXY_ENABLED=1, or with:
+# enabled=1
+#
+# One URL per line. http, https, socks4, socks4a, socks5, socks5h.
+# socks5h sends DNS through the proxy.
+#
+# http://user:pass@proxy.example:8080
+# socks5h://127.0.0.1:1080

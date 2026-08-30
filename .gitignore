@@ -1,0 +1,6 @@
+/vendor/
+/composer.phar
+/composer-setup.php
+/.env
+/ARCHITECTURE.md
+/config/proxies.txt

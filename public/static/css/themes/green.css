@@ -1,0 +1,26 @@
+:root,
+[data-theme="green"] {
+    --bg: #0a1410;
+    --bg-accent: #102018;
+    --surface: #14241c;
+    --card: #1a2e24;
+    --text: #e7f6ee;
+    --muted: #8eaea0;
+    --link: #4ade80;
+    --link-hover: #86efac;
+    --url: #6ee7b7;
+    --border: #2a4638;
+    --accent: #16a34a;
+    --accent-hover: #22c55e;
+    --on-accent: #f8fafc;
+    --danger-bg: #163024;
+    --danger-text: #bbf7d0;
+    --badge-bg: #1d3a2c;
+    --badge-text: #bbf7d0;
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    --header-bg: rgba(10, 20, 16, 0.9);
+    --input-bg: #0e1a14;
+    --focus: #4ade80;
+    --backdrop: rgba(4, 12, 8, 0.74);
+    color-scheme: dark;
+}

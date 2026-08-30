@@ -1,0 +1,10 @@
+.git
+.gitignore
+.cursor
+vendor
+composer.phar
+composer-setup.php
+*.md
+.env
+config/proxies.txt
+ARCHITECTURE.md
