@@ -43,6 +43,23 @@ final class Settings
         self::THEME_GREEN => 'Green',
     ];
 
+    public const MODE_DARK = 'dark';
+    public const MODE_LIGHT = 'light';
+    public const MODE_SYSTEM = 'system';
+    public const DEFAULT_MODE = self::MODE_DARK;
+
+    public const MODES = [
+        self::MODE_DARK,
+        self::MODE_LIGHT,
+        self::MODE_SYSTEM,
+    ];
+
+    public const MODE_LABELS = [
+        self::MODE_DARK => 'Dark',
+        self::MODE_LIGHT => 'Light',
+        self::MODE_SYSTEM => 'System',
+    ];
+
     public static function defaultPrimary(): string
     {
         return self::envEngine(self::ENV_DEFAULT_PRIMARY, Engines::IDS) ?? self::DEFAULT_PRIMARY;
@@ -135,6 +152,18 @@ final class Settings
         $value = strtolower(trim((string) (self::prefs($cookie)['theme'] ?? self::DEFAULT_THEME)));
 
         return self::normalizeTheme($value);
+    }
+
+    public static function mode(?array $cookie = null): string
+    {
+        return self::normalizeMode((string) (self::prefs($cookie)['mode'] ?? self::DEFAULT_MODE));
+    }
+
+    public static function normalizeMode(string $value): string
+    {
+        $value = strtolower(trim($value));
+
+        return in_array($value, self::MODES, true) ? $value : self::DEFAULT_MODE;
     }
 
     public static function themeStylesheet(?array $cookie = null): string
@@ -260,6 +289,7 @@ final class Settings
             'news_engine' => self::normalizeNews((string) ($post['news_engine'] ?? '')),
             'forum_engines' => self::normalizeForumList($post['forum_engines'] ?? []),
             'theme' => self::normalizeTheme((string) ($post['theme'] ?? '')),
+            'mode' => self::normalizeMode((string) ($post['mode'] ?? '')),
         ];
         self::writeCookie(self::PREFS_COOKIE, json_encode($prefs, JSON_THROW_ON_ERROR));
     }

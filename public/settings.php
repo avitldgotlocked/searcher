@@ -31,5 +31,6 @@ View::render('settings', [
     'forumEngines' => Settings::forumEngines(),
     'forumChoices' => Engines::forumLabels(),
     'theme' => Settings::theme(),
+    'mode' => Settings::mode(),
     'saved' => isset($_GET['saved']),
 ]);

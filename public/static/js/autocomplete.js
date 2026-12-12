@@ -1,6 +1,27 @@
 (() => {
     const MIN_CHARS = 1;
     const DEBOUNCE_MS = 180;
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    const searchIcon = () => {
+        const svg = document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("class", "icon");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        svg.setAttribute("aria-hidden", "true");
+        const circle = document.createElementNS(SVG_NS, "circle");
+        circle.setAttribute("cx", "11");
+        circle.setAttribute("cy", "11");
+        circle.setAttribute("r", "8");
+        const path = document.createElementNS(SVG_NS, "path");
+        path.setAttribute("d", "m21 21-4.35-4.35");
+        svg.append(circle, path);
+        return svg;
+    };
 
     document.querySelectorAll("form.search-form").forEach((form) => {
         const input = form.querySelector('input[name="q"]');
@@ -58,7 +79,18 @@
                 const item = document.createElement("li");
                 item.id = "suggest-item-" + index;
                 item.setAttribute("role", "option");
-                item.textContent = suggestion;
+                item.appendChild(searchIcon());
+                const typed = input.value.trim();
+                const text = document.createElement("span");
+                if (typed !== "" && suggestion.toLowerCase().startsWith(typed.toLowerCase())) {
+                    text.append(suggestion.slice(0, typed.length));
+                    const rest = document.createElement("strong");
+                    rest.textContent = suggestion.slice(typed.length);
+                    text.appendChild(rest);
+                } else {
+                    text.textContent = suggestion;
+                }
+                item.appendChild(text);
                 item.addEventListener("mousedown", (event) => {
                     event.preventDefault();
                     apply(suggestion, true);

@@ -13,7 +13,7 @@ $tabHref = static function (string $cat) use ($tabQuery): string {
     );
 };
 $tabs = [
-    \Searcher\SearchService::CATEGORY_GENERAL => ['label' => 'General', 'icon' => 'general'],
+    \Searcher\SearchService::CATEGORY_GENERAL => ['label' => 'All', 'icon' => 'general'],
     \Searcher\SearchService::CATEGORY_IMAGES => ['label' => 'Images', 'icon' => 'image'],
     \Searcher\SearchService::CATEGORY_NEWS => ['label' => 'News', 'icon' => 'news'],
     \Searcher\SearchService::CATEGORY_FORUMS => ['label' => 'Forums', 'icon' => 'forums'],
@@ -22,9 +22,9 @@ $tabs = [
 <nav class="category-tabs" aria-label="Search type">
     <?php foreach ($tabs as $cat => $tab): ?>
         <?php if ($tabCategory === $cat): ?>
-            <span class="tab current" aria-current="page"><?= \Searcher\View::icon($tab['icon']) ?> <?= \Searcher\View::e($tab['label']) ?></span>
+            <span class="tab current" aria-current="page"><?= \Searcher\View::icon($tab['icon']) ?><?= \Searcher\View::e($tab['label']) ?></span>
         <?php else: ?>
-            <a class="tab" href="<?= \Searcher\View::e($tabHref($cat)) ?>"><?= \Searcher\View::icon($tab['icon']) ?> <?= \Searcher\View::e($tab['label']) ?></a>
+            <a class="tab" href="<?= \Searcher\View::e($tabHref($cat)) ?>"><?= \Searcher\View::icon($tab['icon']) ?><?= \Searcher\View::e($tab['label']) ?></a>
         <?php endif; ?>
     <?php endforeach; ?>
 </nav>
