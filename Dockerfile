@@ -18,7 +18,10 @@ COPY templates /app/templates
 COPY opensearch.xml.example /app/opensearch.xml.example
 COPY docker /app/docker
 COPY config /app/config
-ENV SEARCHER_DEFAULT_PRIMARY="" \
+COPY bin /app/bin
+ENV SEARCHER_WORKERS="8" \
+    SEARCHER_CACHE_DIR="/tmp/searcher-cache" \
+    SEARCHER_DEFAULT_PRIMARY="" \
     SEARCHER_DEFAULT_IMAGE_ENGINE="" \
     SEARCHER_DEFAULT_NEWS_ENGINE="" \
     SEARCHER_DEFAULT_FORUM_ENGINES="" \
@@ -27,4 +30,6 @@ ENV SEARCHER_DEFAULT_PRIMARY="" \
     SEARCHER_PROXIES="" \
     SEARCHER_PROXY_FILE=""
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz.php || exit 1
 ENTRYPOINT ["/bin/sh", "/app/docker/entrypoint.sh"]

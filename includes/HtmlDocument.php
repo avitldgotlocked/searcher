@@ -23,7 +23,7 @@ final class HtmlDocument
             return '';
         }
 
-        $text = html_entity_decode($node->textContent, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = $node->textContent;
         $text = preg_replace('/\s+/u', ' ', $text) ?? $text;
 
         return trim($text);

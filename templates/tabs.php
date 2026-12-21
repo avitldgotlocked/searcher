@@ -1,11 +1,13 @@
 <?php
 $tabQuery = (string) ($query ?? '');
 $tabCategory = $category ?? \Searcher\SearchService::CATEGORY_GENERAL;
-$tabHref = static function (string $cat) use ($tabQuery): string {
+$tabTime = (string) ($timeRange ?? '');
+$tabHref = static function (string $cat) use ($tabQuery, $tabTime): string {
     return '/search.php?' . http_build_query(
         array_filter([
             'q' => $tabQuery !== '' ? $tabQuery : null,
             'cat' => $cat === \Searcher\SearchService::CATEGORY_GENERAL ? null : $cat,
+            't' => $tabTime !== '' ? $tabTime : null,
         ]),
         '',
         '&',

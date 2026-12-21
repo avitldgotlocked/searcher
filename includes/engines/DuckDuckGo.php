@@ -20,9 +20,19 @@ final class DuckDuckGoEngine extends AbstractEngine
     {
         $params = [
             'q' => $query,
-            'kl' => 'wt-wt',
+            'kl' => Region::duckDuckGo(),
             'kp' => $this->safeSearch(),
         ];
+        $df = match (SearchContext::timeRange()) {
+            SearchContext::TIME_DAY => 'd',
+            SearchContext::TIME_WEEK => 'w',
+            SearchContext::TIME_MONTH => 'm',
+            SearchContext::TIME_YEAR => 'y',
+            default => '',
+        };
+        if ($df !== '') {
+            $params['df'] = $df;
+        }
         if ($page > 1) {
             $params['s'] = (string) $this->offset($page);
         }
@@ -34,16 +44,14 @@ final class DuckDuckGoEngine extends AbstractEngine
         );
     }
 
-    public function fetch(HttpClient $http, string $query, int $page): HttpResponse
+    public function finish(HttpClient $http, HttpRequest $request, HttpResponse $response): HttpResponse
     {
-        $request = $this->buildRequest($query, $page);
-        $response = $http->send($request);
-        for ($attempt = 1; $attempt <= 3 && $this->isTransientFailure($response); $attempt++) {
-            usleep(250000 * $attempt);
-            $response = $http->send($request);
-        }
+        return $this->retry($http, $request, $response, fn (HttpResponse $r): bool => $this->isTransientFailure($r));
+    }
 
-        return $response;
+    public function supportsTimeRange(): bool
+    {
+        return true;
     }
 
     private function isTransientFailure(HttpResponse $response): bool

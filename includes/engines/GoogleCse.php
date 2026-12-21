@@ -6,7 +6,9 @@ namespace Searcher;
 
 final class GoogleCseEngine extends AbstractEngine
 {
-    public const CX = 'partner-pub-8993703457585266:4862972284';
+    public const DEFAULT_CX = 'partner-pub-8993703457585266:4862972284';
+    public const ENV_CX = 'SEARCHER_GOOGLE_CSE_CX';
+    private const TOKEN_TTL = 600;
 
     private const PAGE_SIZE = 10;
 
@@ -33,24 +35,76 @@ final class GoogleCseEngine extends AbstractEngine
         ]);
     }
 
+    public static function cx(): string
+    {
+        $cx = Env::get(self::ENV_CX);
+
+        return $cx !== '' && preg_match('/^[A-Za-z0-9:_-]{5,100}$/', $cx) === 1 ? $cx : self::DEFAULT_CX;
+    }
+
     public function fetch(HttpClient $http, string $query, int $page): HttpResponse
     {
+        $request = $this->prepare($http, $query, $page);
+        if ($request !== null) {
+            return $this->finish($http, $request, $http->send($request));
+        }
+
         $tokenResponse = $http->send($this->tokenRequest());
         if (!$tokenResponse->ok()) {
             return $tokenResponse;
         }
 
-        $token = $this->parseToken($tokenResponse->body);
-        if ($token === null) {
-            return new HttpResponse(
-                $tokenResponse->body,
-                $tokenResponse->status,
-                $tokenResponse->url,
-                'Failed to obtain CSE token.',
-            );
+        return new HttpResponse(
+            $tokenResponse->body,
+            $tokenResponse->status,
+            $tokenResponse->url,
+            'Failed to obtain CSE token.',
+        );
+    }
+
+    public function prepare(HttpClient $http, string $query, int $page): ?HttpRequest
+    {
+        $token = $this->token($http);
+
+        return $token === null ? null : $this->searchRequest($query, $page, $token);
+    }
+
+    public function finish(HttpClient $http, HttpRequest $request, HttpResponse $response): HttpResponse
+    {
+        if (!$response->ok() || $this->isBlocked($response->body) || !str_contains($response->body, '"results"')) {
+            Cache::shared()->delete($this->tokenCacheKey());
         }
 
-        return $http->send($this->searchRequest($query, $page, $token));
+        return $response;
+    }
+
+    private function token(HttpClient $http): ?array
+    {
+        $cache = Cache::shared();
+        $cached = $cache->get($this->tokenCacheKey());
+        if (is_array($cached) && isset($cached['cse_tok'], $cached['cselibv'], $cached['exp'])) {
+            return $cached;
+        }
+
+        try {
+            $response = $http->send($this->tokenRequest());
+        } catch (\Throwable) {
+            return null;
+        }
+        if (!$response->ok()) {
+            return null;
+        }
+        $token = $this->parseToken($response->body);
+        if ($token !== null) {
+            $cache->set($this->tokenCacheKey(), $token, self::TOKEN_TTL);
+        }
+
+        return $token;
+    }
+
+    private function tokenCacheKey(): string
+    {
+        return 'cse-token|' . self::cx();
     }
 
     public function parse(string $body): array
@@ -119,17 +173,11 @@ final class GoogleCseEngine extends AbstractEngine
 
     public function isBlocked(string $body): bool
     {
-        $lower = strtolower($body);
-        if (
-            str_contains($lower, 'captcha')
-            || str_contains($lower, 'unusual traffic')
-            || str_contains($lower, 'id="challenge-form"')
-        ) {
-            return true;
-        }
-
         $data = json_decode($this->jsonpPayload($body), true);
-        if (!is_array($data) || !isset($data['error']) || !is_array($data['error'])) {
+        if (!is_array($data)) {
+            return self::looksLikeChallenge($body);
+        }
+        if (!isset($data['error']) || !is_array($data['error'])) {
             return false;
         }
 
@@ -142,9 +190,9 @@ final class GoogleCseEngine extends AbstractEngine
         $params = [
             'rsz' => 'filtered_cse',
             'num' => (string) self::PAGE_SIZE,
-            'hl' => 'en',
+            'hl' => Region::language(),
             'cselibv' => $token['cselibv'],
-            'cx' => self::CX,
+            'cx' => self::cx(),
             'q' => $query,
             'safe' => Settings::googleSafe(),
             'cse_tok' => $token['cse_tok'],
@@ -152,6 +200,9 @@ final class GoogleCseEngine extends AbstractEngine
             'rurl' => '',
             'searchtype' => $this->images ? 'image' : '',
         ];
+        if (!Region::isWorldwide()) {
+            $params['gl'] = strtolower(Region::country());
+        }
         if ($token['exp'] !== '') {
             $params['exp'] = $token['exp'];
         }
@@ -174,7 +225,7 @@ final class GoogleCseEngine extends AbstractEngine
     {
         return new HttpRequest(
             'GET',
-            'https://www.google.com/cse/cse.js?cx=' . rawurlencode(self::CX),
+            'https://www.google.com/cse/cse.js?cx=' . rawurlencode(self::cx()),
             ['Accept: */*'],
         );
     }

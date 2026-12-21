@@ -15,6 +15,11 @@ final class Settings
     public const ENV_DEFAULT_FORUMS = 'SEARCHER_DEFAULT_FORUM_ENGINES';
     public const ENV_DEFAULT_FALLBACK = 'SEARCHER_DEFAULT_FALLBACK';
     public const DEFAULT_FALLBACK = Engines::DUCKDUCKGO;
+    public const ENV_DEFAULT_REGION = 'SEARCHER_DEFAULT_REGION';
+    public const ENV_DEFAULT_EXTRA = 'SEARCHER_DEFAULT_EXTRA_ENGINES';
+    public const CSRF_COOKIE = 'searcher_csrf';
+    public const IMAGE_AUTO = 'auto';
+    public const MAX_EXTRA_ENGINES = 3;
 
     public const SAFESEARCH_OFF = 'off';
     public const SAFESEARCH_MODERATE = 'moderate';
@@ -208,11 +213,28 @@ final class Settings
         return $selected !== [] ? $selected : Engines::FORUM_IDS;
     }
 
-    public static function imageEngine(?array $cookie = null): string
+    public static function imageChoice(?array $cookie = null): string
     {
         $prefs = self::prefs($cookie);
-        if (array_key_exists('image_engine', $prefs)) {
-            return self::normalizeImage((string) $prefs['image_engine']);
+        if (!array_key_exists('image_engine', $prefs)) {
+            return self::IMAGE_AUTO;
+        }
+
+        return self::normalizeImageChoice((string) $prefs['image_engine']);
+    }
+
+    public static function normalizeImageChoice(string $value): string
+    {
+        $value = strtolower(trim($value));
+
+        return in_array($value, Engines::IMAGE_IDS, true) ? $value : self::IMAGE_AUTO;
+    }
+
+    public static function imageEngine(?array $cookie = null): string
+    {
+        $choice = self::imageChoice($cookie);
+        if ($choice !== self::IMAGE_AUTO) {
+            return $choice;
         }
 
         $fromEnv = self::envEngine(self::ENV_DEFAULT_IMAGE, Engines::IMAGE_IDS);
@@ -245,6 +267,64 @@ final class Settings
         return self::normalizeForumList($prefs['forum_engines']);
     }
 
+    public static function defaultRegion(): string
+    {
+        return Region::normalize(self::env(self::ENV_DEFAULT_REGION));
+    }
+
+    public static function region(?array $cookie = null): string
+    {
+        $prefs = self::prefs($cookie);
+        if (!array_key_exists('region', $prefs)) {
+            return self::defaultRegion();
+        }
+
+        return Region::normalize((string) $prefs['region']);
+    }
+
+    public static function defaultExtraEngines(): array
+    {
+        $raw = self::env(self::ENV_DEFAULT_EXTRA);
+
+        return $raw === '' ? [] : self::normalizeEngineList($raw);
+    }
+
+    public static function extraEngines(?array $cookie = null): array
+    {
+        $prefs = self::prefs($cookie);
+        $list = array_key_exists('extra_engines', $prefs)
+            ? self::normalizeEngineList($prefs['extra_engines'])
+            : self::defaultExtraEngines();
+        $primary = self::primary($cookie);
+
+        return array_values(array_filter($list, static fn (string $id): bool => $id !== $primary));
+    }
+
+    public static function normalizeEngineList(mixed $values): array
+    {
+        if (is_string($values)) {
+            $values = $values === '' ? [] : (preg_split('/[,\s]+/', $values) ?: []);
+        }
+        if (!is_array($values)) {
+            return [];
+        }
+        $selected = [];
+        foreach ($values as $value) {
+            if (!is_string($value)) {
+                continue;
+            }
+            $id = strtolower(trim($value));
+            if (in_array($id, Engines::IDS, true) && !in_array($id, $selected, true)) {
+                $selected[] = $id;
+            }
+            if (count($selected) >= self::MAX_EXTRA_ENGINES) {
+                break;
+            }
+        }
+
+        return $selected;
+    }
+
     public static function bingAdlt(?array $cookie = null): string
     {
         return self::safesearch($cookie);
@@ -267,7 +347,9 @@ final class Settings
             default => 'p',
         };
 
-        return 'sB=v=1&vm=' . $vm . '&fl=1&vl=lang_en&pn=10&rw=new&userset=1';
+        $lang = Region::language(self::region($cookie));
+
+        return 'sB=v=1&vm=' . $vm . '&fl=1&vl=lang_' . $lang . '&pn=10&rw=new&userset=1';
     }
 
     public static function save(string $engine): void
@@ -278,20 +360,101 @@ final class Settings
 
     public static function saveFromPost(array $post): void
     {
-        self::save((string) ($post['primary'] ?? ''));
+        [$primary, $prefs] = self::fromPost($post);
+        self::save($primary);
+        self::writeCookie(self::PREFS_COOKIE, json_encode($prefs, JSON_THROW_ON_ERROR));
+    }
+
+    public static function fromPost(array $post): array
+    {
+        $primary = self::normalize((string) ($post['primary'] ?? ''));
         $prefs = [
             'infobox' => isset($post['infobox']) ? '1' : '0',
             'new_tab' => isset($post['new_tab']) ? '1' : '0',
             'snippets' => isset($post['snippets']) ? '1' : '0',
             'safesearch' => self::normalizeSafesearch((string) ($post['safesearch'] ?? '')),
             'fallback_engine' => self::normalizeFallback((string) ($post['fallback_engine'] ?? '')),
-            'image_engine' => self::normalizeImage((string) ($post['image_engine'] ?? '')),
+            'image_engine' => self::normalizeImageChoice((string) ($post['image_engine'] ?? '')),
             'news_engine' => self::normalizeNews((string) ($post['news_engine'] ?? '')),
             'forum_engines' => self::normalizeForumList($post['forum_engines'] ?? []),
             'theme' => self::normalizeTheme((string) ($post['theme'] ?? '')),
             'mode' => self::normalizeMode((string) ($post['mode'] ?? '')),
+            'region' => Region::normalize((string) ($post['region'] ?? '')),
+            'extra_engines' => array_values(array_filter(
+                self::normalizeEngineList($post['extra_engines'] ?? []),
+                static fn (string $id): bool => $id !== $primary,
+            )),
         ];
-        self::writeCookie(self::PREFS_COOKIE, json_encode($prefs, JSON_THROW_ON_ERROR));
+
+        return [$primary, $prefs];
+    }
+
+    public static function exportToken(?array $cookie = null): string
+    {
+        $post = [
+            'primary' => self::primary($cookie),
+            'safesearch' => self::safesearch($cookie),
+            'fallback_engine' => self::fallbackEngine($cookie),
+            'image_engine' => self::imageChoice($cookie),
+            'news_engine' => self::newsEngine($cookie),
+            'forum_engines' => self::forumEngines($cookie),
+            'theme' => self::theme($cookie),
+            'mode' => self::mode($cookie),
+            'region' => self::region($cookie),
+            'extra_engines' => self::extraEngines($cookie),
+        ];
+        foreach (['infobox' => self::showInfobox($cookie), 'new_tab' => self::openInNewTab($cookie), 'snippets' => self::showSnippets($cookie)] as $key => $on) {
+            if ($on) {
+                $post[$key] = '1';
+            }
+        }
+
+        return rtrim(strtr(base64_encode(json_encode($post, JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
+    }
+
+    public static function cookieFromToken(string $token): ?array
+    {
+        if ($token === '' || strlen($token) > 4096 || preg_match('/^[A-Za-z0-9_-]+$/', $token) !== 1) {
+            return null;
+        }
+        $json = base64_decode(strtr($token, '-_', '+/'), true);
+        $post = is_string($json) ? json_decode($json, true) : null;
+        if (!is_array($post)) {
+            return null;
+        }
+        [$primary, $prefs] = self::fromPost($post);
+
+        return [
+            self::COOKIE => $primary,
+            self::PREFS_COOKIE => json_encode($prefs, JSON_THROW_ON_ERROR),
+        ];
+    }
+
+    public static function csrfToken(): string
+    {
+        $existing = (string) ($_COOKIE[self::CSRF_COOKIE] ?? '');
+        if (preg_match('/^[a-f0-9]{32}$/', $existing) === 1) {
+            return $existing;
+        }
+        $token = bin2hex(random_bytes(16));
+        setcookie(self::CSRF_COOKIE, $token, ['samesite' => 'Strict'] + self::cookieOptions());
+        $_COOKIE[self::CSRF_COOKIE] = $token;
+
+        return $token;
+    }
+
+    public static function validCsrf(array $post, ?array $cookie = null, ?array $server = null): bool
+    {
+        $cookie ??= $_COOKIE;
+        $server ??= $_SERVER;
+        $site = strtolower((string) ($server['HTTP_SEC_FETCH_SITE'] ?? ''));
+        if ($site !== '' && $site !== 'same-origin' && $site !== 'none') {
+            return false;
+        }
+        $expected = (string) ($cookie[self::CSRF_COOKIE] ?? '');
+        $given = (string) ($post['csrf'] ?? '');
+
+        return preg_match('/^[a-f0-9]{32}$/', $expected) === 1 && hash_equals($expected, $given);
     }
 
     private static function prefs(?array $cookie = null): array
@@ -369,13 +532,7 @@ final class Settings
 
     private static function env(string $name): string
     {
-        $value = getenv($name);
-        if ($value === false || $value === '') {
-            $fallback = $_ENV[$name] ?? $_SERVER[$name] ?? '';
-            $value = is_string($fallback) ? $fallback : '';
-        }
-
-        return trim($value);
+        return Env::get($name);
     }
 
     private static function envEngine(string $name, array $allowed): ?string

@@ -4,31 +4,27 @@ declare(strict_types=1);
 
 namespace Searcher;
 
-final class WikipediaInfobox
+final class WikipediaInfobox implements InfoboxSource
 {
-    public function buildRequest(string $query): HttpRequest
+    public function __construct(private readonly string $language = 'en')
+    {
+    }
+
+    public function request(string $query): ?HttpRequest
     {
         $title = $this->titleFromQuery($query);
+        $lang = preg_match('/^[a-z]{2,3}$/', $this->language) === 1 ? $this->language : 'en';
 
         return new HttpRequest(
             'GET',
-            'https://en.wikipedia.org/api/rest_v1/page/summary/' . rawurlencode($title),
+            'https://' . $lang . '.wikipedia.org/api/rest_v1/page/summary/' . rawurlencode(str_replace(' ', '_', $title)),
             ['Accept: application/json'],
         );
     }
 
-    public function fetch(HttpClient $http, string $query): ?Infobox
+    public function resolve(HttpClient $http, string $query, ?HttpResponse $response): ?Infobox
     {
-        try {
-            $response = $http->send($this->buildRequest($query));
-        } catch (\Throwable) {
-            return null;
-        }
-
-        if ($response->status === 404) {
-            return null;
-        }
-        if (!$response->ok()) {
+        if ($response === null || !$response->ok()) {
             return null;
         }
 
@@ -49,8 +45,14 @@ final class WikipediaInfobox
             return null;
         }
 
-        $image = Url::safeHttp((string) ($data['originalimage']['source'] ?? ''))
-            ?? Url::safeHttp((string) ($data['thumbnail']['source'] ?? ''));
+        $image = null;
+        foreach ([$data['thumbnail']['source'] ?? '', $data['originalimage']['source'] ?? ''] as $candidate) {
+            $safe = Url::safeHttp((string) $candidate);
+            if ($safe !== null && !preg_match('/\.svg(?:$|\?)/i', $safe)) {
+                $image = $safe;
+                break;
+            }
+        }
 
         return new Infobox($title, $extract, $url, $image, 'Wikipedia');
     }
@@ -64,7 +66,7 @@ final class WikipediaInfobox
     {
         $query = trim($query);
         if ($query !== '' && $query === strtolower($query)) {
-            return ucwords($query);
+            return function_exists('mb_convert_case') ? mb_convert_case($query, MB_CASE_TITLE, 'UTF-8') : ucwords($query);
         }
 
         return $query;

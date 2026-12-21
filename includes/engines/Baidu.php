@@ -34,9 +34,8 @@ final class BaiduEngine extends AbstractEngine
         );
     }
 
-    public function fetch(HttpClient $http, string $query, int $page): HttpResponse
+    public function finish(HttpClient $http, HttpRequest $request, HttpResponse $response): HttpResponse
     {
-        $response = $http->send($this->buildRequest($query, $page));
         if (str_contains(strtolower($response->url), 'wappass.baidu.com')) {
             return new HttpResponse($response->body, $response->status, $response->url, 'Baidu captcha.');
         }
@@ -93,10 +92,11 @@ final class BaiduEngine extends AbstractEngine
 
     public function isBlocked(string $body): bool
     {
-        $lower = strtolower($body);
+        $data = json_decode($body, true);
+        if (is_array($data) && isset($data['feed'])) {
+            return false;
+        }
 
-        return str_contains($lower, 'wappass.baidu.com')
-            || str_contains($lower, 'captcha')
-            || str_contains($lower, 'id="challenge-form"');
+        return str_contains(strtolower($body), 'wappass.baidu.com') || self::looksLikeChallenge($body);
     }
 }

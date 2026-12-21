@@ -21,11 +21,21 @@ final class GoogleNewsEngine extends AbstractEngine
 
     public function buildRequest(string $query, int $page = 1): HttpRequest
     {
+        $this->page = max(1, $page);
+        $when = match (SearchContext::timeRange()) {
+            SearchContext::TIME_DAY => ' when:1d',
+            SearchContext::TIME_WEEK => ' when:7d',
+            SearchContext::TIME_MONTH => ' when:30d',
+            SearchContext::TIME_YEAR => ' when:1y',
+            default => '',
+        };
+        $lang = Region::language();
+        $country = Region::country();
         $params = [
-            'q' => $query,
-            'hl' => 'en-US',
-            'gl' => 'US',
-            'ceid' => 'US:en',
+            'q' => $query . $when,
+            'hl' => $lang === 'en' ? 'en-' . $country : $lang,
+            'gl' => $country,
+            'ceid' => $country . ':' . $lang,
         ];
 
         return new HttpRequest(
@@ -35,11 +45,9 @@ final class GoogleNewsEngine extends AbstractEngine
         );
     }
 
-    public function fetch(HttpClient $http, string $query, int $page): HttpResponse
+    public function supportsTimeRange(): bool
     {
-        $this->page = max(1, $page);
-
-        return parent::fetch($http, $query, $page);
+        return true;
     }
 
     public function parse(string $body): array

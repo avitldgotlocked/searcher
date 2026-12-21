@@ -7,15 +7,21 @@ $showInfobox = $showInfobox ?? true;
 $openInNewTab = $openInNewTab ?? false;
 $showSnippets = $showSnippets ?? true;
 $safesearch = $safesearch ?? \Searcher\Settings::SAFESEARCH_OFF;
-$imageEngine = $imageEngine ?? \Searcher\Settings::defaultImageEngine();
+$imageChoice = $imageChoice ?? \Searcher\Settings::IMAGE_AUTO;
+$extraEngines = $extraEngines ?? [];
+$region = $region ?? \Searcher\Region::DEFAULT;
+$regions = $regions ?? \Searcher\Region::labels();
+$restored = !empty($restored);
+$restoreInvalid = !empty($restoreInvalid);
+$shareUrl = \Searcher\View::origin() . '/settings.php?restore=' . rawurlencode((string) ($shareToken ?? ''));
 $newsEngine = $newsEngine ?? \Searcher\Settings::defaultNewsEngine();
 $forumEngines = $forumEngines ?? \Searcher\Settings::defaultForumEngines();
 $engines = $engines ?? \Searcher\Engines::generalLabels();
 $imageEngines = $imageEngines ?? \Searcher\Engines::imageLabels();
 $newsEngines = $newsEngines ?? \Searcher\Engines::newsLabels();
 $forumChoices = $forumChoices ?? \Searcher\Engines::forumLabels();
-$theme = $theme ?? \Searcher\Settings::DEFAULT_THEME;
-$mode = $mode ?? \Searcher\Settings::DEFAULT_MODE;
+$themeChoice = $themeChoice ?? \Searcher\Settings::DEFAULT_THEME;
+$modeChoice = $modeChoice ?? \Searcher\Settings::DEFAULT_MODE;
 
 $modeIcons = [
     \Searcher\Settings::MODE_DARK => 'moon',
@@ -30,12 +36,14 @@ $safesearchLabels = [
 $sections = [
     'appearance' => 'Appearance',
     'general' => 'Web',
+    'region' => 'Region',
     'images' => 'Images',
     'news' => 'News',
     'forums' => 'Forums',
     'fallback' => 'Fallback',
     'results' => 'Results',
     'safesearch' => 'Safe search',
+    'share' => 'Share',
 ];
 
 $engineCards = static function (string $name, string $type, array $labels, array $descriptions, callable $isChecked): void {
@@ -55,6 +63,11 @@ $engineCards = static function (string $name, string $type, array $labels, array
     <?php if ($saved): ?>
         <p class="toast" role="status"><?= \Searcher\View::icon('check') ?> Settings saved</p>
     <?php endif; ?>
+    <?php if ($restored): ?>
+        <p class="notice settings-notice" role="status"><?= \Searcher\View::icon('alert') ?><span>Settings loaded from a link. Review them below and press <strong>Save settings</strong> to keep them in this browser.</span></p>
+    <?php elseif ($restoreInvalid): ?>
+        <p class="notice settings-notice" role="status"><?= \Searcher\View::icon('alert') ?><span>That settings link is invalid, so your current settings are shown.</span></p>
+    <?php endif; ?>
 
     <div class="settings-shell">
         <nav class="settings-nav" aria-label="Settings sections">
@@ -71,6 +84,7 @@ $engineCards = static function (string $name, string $type, array $labels, array
             </header>
 
             <form class="settings-form" action="/settings.php" method="post">
+                <input type="hidden" name="csrf" value="<?= \Searcher\View::e((string) ($csrf ?? '')) ?>">
                 <section class="settings-section" id="appearance">
                     <div class="section-head">
                         <h2>Appearance</h2>
@@ -81,7 +95,7 @@ $engineCards = static function (string $name, string $type, array $labels, array
                         <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
                             <?php foreach (\Searcher\Settings::MODE_LABELS as $id => $label): ?>
                                 <label class="segment">
-                                    <input class="sr-input" type="radio" name="mode" value="<?= \Searcher\View::e($id) ?>"<?= $mode === $id ? ' checked' : '' ?>>
+                                    <input class="sr-input" type="radio" name="mode" value="<?= \Searcher\View::e($id) ?>"<?= $modeChoice === $id ? ' checked' : '' ?>>
                                     <span><?= \Searcher\View::icon($modeIcons[$id] ?? 'monitor') ?><?= \Searcher\View::e($label) ?></span>
                                 </label>
                             <?php endforeach; ?>
@@ -92,7 +106,7 @@ $engineCards = static function (string $name, string $type, array $labels, array
                         <div class="swatch-row" role="radiogroup" aria-labelledby="accent-label">
                             <?php foreach (\Searcher\Settings::THEME_LABELS as $id => $label): ?>
                                 <label class="swatch">
-                                    <input class="sr-input" type="radio" name="theme" value="<?= \Searcher\View::e($id) ?>"<?= $theme === $id ? ' checked' : '' ?>>
+                                    <input class="sr-input" type="radio" name="theme" value="<?= \Searcher\View::e($id) ?>"<?= $themeChoice === $id ? ' checked' : '' ?>>
                                     <span><span class="swatch-dot swatch-<?= \Searcher\View::e($id) ?>"><?= \Searcher\View::icon('check') ?></span><?= \Searcher\View::e($label) ?></span>
                                 </label>
                             <?php endforeach; ?>
@@ -108,15 +122,46 @@ $engineCards = static function (string $name, string $type, array $labels, array
                     <div class="engine-grid">
                         <?php $engineCards('primary', 'radio', $engines, \Searcher\Engines::DESCRIPTIONS, static fn ($id) => $primary === $id); ?>
                     </div>
+                    <div class="field field-spaced">
+                        <span class="field-label" id="extra-label">Also search with (up to <?= \Searcher\Settings::MAX_EXTRA_ENGINES ?>)</span>
+                        <p class="section-help field-help">Queried at the same time as the source above. Results are merged and ranked, and pages found by several engines move up.</p>
+                        <div class="pill-row" role="group" aria-labelledby="extra-label">
+                            <?php foreach ($engines as $id => $label): ?>
+                                <label class="pill">
+                                    <input class="sr-input" type="checkbox" name="extra_engines[]" value="<?= \Searcher\View::e($id) ?>"<?= in_array($id, $extraEngines, true) ? ' checked' : '' ?>>
+                                    <span><?= \Searcher\View::e($label) ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="settings-section" id="region">
+                    <div class="section-head">
+                        <h2>Region and language</h2>
+                        <p class="section-help">Sent to DuckDuckGo, Bing, Google CSE, Google News, Yahoo and Wikipedia. Other engines ignore it.</p>
+                    </div>
+                    <label class="field-label" for="region-select">Region</label>
+                    <select class="select" id="region-select" name="region">
+                        <?php foreach ($regions as $id => $label): ?>
+                            <option value="<?= \Searcher\View::e($id) ?>"<?= $region === $id ? ' selected' : '' ?>><?= \Searcher\View::e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </section>
 
                 <section class="settings-section" id="images">
                     <div class="section-head">
                         <h2>Images</h2>
-                        <p class="section-help">Used on the Images tab. Independent of the web engine.</p>
+                        <p class="section-help">Used on the Images tab.</p>
                     </div>
                     <div class="engine-grid">
-                        <?php $engineCards('image_engine', 'radio', $imageEngines, \Searcher\Engines::IMAGE_DESCRIPTIONS, static fn ($id) => $imageEngine === $id); ?>
+                        <?php $engineCards(
+                            'image_engine',
+                            'radio',
+                            [\Searcher\Settings::IMAGE_AUTO => 'Automatic'] + $imageEngines,
+                            [\Searcher\Settings::IMAGE_AUTO => 'Same as the web engine when it has images, otherwise Bing.'] + \Searcher\Engines::IMAGE_DESCRIPTIONS,
+                            static fn ($id) => $imageChoice === $id,
+                        ); ?>
                     </div>
                 </section>
 
@@ -201,6 +246,15 @@ $engineCards = static function (string $name, string $type, array $labels, array
                             </label>
                         <?php endforeach; ?>
                     </div>
+                </section>
+
+                <section class="settings-section" id="share">
+                    <div class="section-head">
+                        <h2>Share or move settings</h2>
+                        <p class="section-help">Open this link in another browser to load your saved settings there. It holds only the preferences on this page.</p>
+                    </div>
+                    <label class="visually-hidden" for="share-link">Settings link</label>
+                    <input class="share-link" id="share-link" type="text" readonly value="<?= \Searcher\View::e($shareUrl) ?>">
                 </section>
 
                 <div class="save-bar">

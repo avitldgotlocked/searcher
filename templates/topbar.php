@@ -20,6 +20,9 @@ $isSettingsPage = ($bodyClass ?? '') === 'page-settings';
                     <ul id="suggest-list" class="suggest-list" hidden role="listbox"></ul>
                 </span>
                 <input type="hidden" name="cat" value="<?= \Searcher\View::e($category ?? \Searcher\SearchService::CATEGORY_GENERAL) ?>">
+                <?php if (($timeRange ?? '') !== ''): ?>
+                    <input type="hidden" name="t" value="<?= \Searcher\View::e((string) $timeRange) ?>">
+                <?php endif; ?>
             </form>
         <?php endif; ?>
         <nav class="topbar-nav" aria-label="Site">

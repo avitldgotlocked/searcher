@@ -85,6 +85,22 @@ final class View
         return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $inner . '</svg>';
     }
 
+    public static function origin(): string
+    {
+        $configured = Env::get('SEARCHER_HOST');
+        if ($configured !== '') {
+            return OpenSearch::origin($configured);
+        }
+        $host = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
+        if (preg_match('/^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:]+\](?::\d{1,5})?$/i', $host) !== 1) {
+            $host = 'localhost';
+        }
+        $https = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+
+        return ($https ? 'https://' : 'http://') . $host;
+    }
+
     public static function host(string $url): string
     {
         $host = parse_url($url, PHP_URL_HOST);

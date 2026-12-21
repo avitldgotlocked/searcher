@@ -31,14 +31,26 @@ final class BingImageEngine extends AbstractEngine
             'first' => (string) ($this->offset($page, self::PAGE_SIZE) + 1),
             'count' => (string) self::PAGE_SIZE,
             'adlt' => Settings::bingAdlt(),
+            'mkt' => Region::bingMarket(),
+            'setlang' => Region::language(),
         ];
+        $age = match (SearchContext::timeRange()) {
+            SearchContext::TIME_DAY => 1440,
+            SearchContext::TIME_WEEK => 10080,
+            SearchContext::TIME_MONTH => 43200,
+            SearchContext::TIME_YEAR => 525600,
+            default => 0,
+        };
+        if ($age > 0) {
+            $params['qft'] = '+filterui:age-lt' . $age;
+        }
 
         return new HttpRequest(
             'GET',
             'https://www.bing.com/images/async?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986),
             ['Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'],
             null,
-            '_EDGE_S=mkt=en-US; _EDGE_CD=m=en-us&u=en-us',
+            Region::bingCookie(),
         );
     }
 
@@ -106,10 +118,11 @@ final class BingImageEngine extends AbstractEngine
 
     public function isBlocked(string $body): bool
     {
-        $lower = strtolower($body);
+        return self::looksLikeChallenge($body, 'iusc');
+    }
 
-        return str_contains($lower, 'captcha')
-            || str_contains($lower, 'unusual traffic')
-            || str_contains($lower, 'id="challenge-form"');
+    public function supportsTimeRange(): bool
+    {
+        return true;
     }
 }

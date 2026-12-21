@@ -6,6 +6,11 @@ namespace Searcher;
 
 final class Url
 {
+    private const TRACKING_PARAMS = [
+        'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'yclid', 'igshid', 'mc_cid', 'mc_eid',
+        '_ga', '_gl', 'ref_src', 'ref_url', 'spm', 'share_source', 'srsltid', 'si',
+    ];
+
     public static function unwrap(string $href): ?string
     {
         $href = html_entity_decode(trim($href), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -13,6 +18,51 @@ final class Url
             return null;
         }
 
+        if (self::isRedirector($href)) {
+            $href = self::unwrapRedirect($href);
+        }
+
+        $href = self::safeHttp($href);
+        if ($href === null) {
+            return null;
+        }
+
+        $host = parse_url($href, PHP_URL_HOST);
+        if (!is_string($host) || self::isInternalHost($host)) {
+            return null;
+        }
+
+        return $href;
+    }
+
+    private static function isRedirector(string $href): bool
+    {
+        if (str_starts_with($href, '/') && !str_starts_with($href, '//')) {
+            return true;
+        }
+        $host = parse_url(str_starts_with($href, '//') ? 'https:' . $href : $href, PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            return false;
+        }
+        $host = strtolower($host);
+
+        return preg_match('/(^|\.)google\.[a-z.]+$/', $host) === 1
+            || self::hostIs($host, ['bing.com', 'duckduckgo.com', 'yahoo.com', 'yahoo.co.jp', 'baidu.com', 'naver.com']);
+    }
+
+    private static function hostIs(string $host, array $suffixes): bool
+    {
+        foreach ($suffixes as $suffix) {
+            if ($host === $suffix || str_ends_with($host, '.' . $suffix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function unwrapRedirect(string $href): string
+    {
         if (str_contains($href, '/url?') || str_contains($href, 'url=') || str_contains($href, '/ck/a')) {
             $query = parse_url($href, PHP_URL_QUERY);
             if (is_string($query) && $query !== '') {
@@ -25,53 +75,39 @@ final class Url
                     }
                     $decoded = self::decodeBingBase64($candidate);
                     if ($decoded !== null) {
-                        $href = $decoded;
-                        break;
+                        return $decoded;
                     }
                     if (preg_match('#^https?://#i', $candidate) === 1) {
-                        $href = $candidate;
-                        break;
+                        return $candidate;
                     }
                 }
             }
         }
 
         if (str_contains($href, 'uddg=')) {
-            $query = parse_url($href, PHP_URL_QUERY);
+            $query = parse_url(str_starts_with($href, '//') ? 'https:' . $href : $href, PHP_URL_QUERY);
             if (is_string($query) && $query !== '') {
                 parse_str($query, $params);
                 if (!empty($params['uddg']) && is_string($params['uddg'])) {
-                    $href = $params['uddg'];
+                    return $params['uddg'];
                 }
             }
         }
 
         if (str_contains($href, '/RU=')) {
             $start = strpos($href, '/RU=');
-            if ($start !== false) {
-                $rest = substr($href, $start + 4);
-                $end = strlen($rest);
-                foreach (['/RK=', '/RS='] as $ending) {
-                    $pos = strpos($rest, $ending);
-                    if ($pos !== false) {
-                        $end = min($end, $pos);
-                    }
-                }
-                $decoded = urldecode(substr($rest, 0, $end));
-                if (preg_match('#^https?://#i', $decoded) === 1) {
-                    $href = $decoded;
+            $rest = substr($href, $start + 4);
+            $end = strlen($rest);
+            foreach (['/RK=', '/RS='] as $ending) {
+                $pos = strpos($rest, $ending);
+                if ($pos !== false) {
+                    $end = min($end, $pos);
                 }
             }
-        }
-
-        $href = self::safeHttp($href);
-        if ($href === null) {
-            return null;
-        }
-
-        $host = parse_url($href, PHP_URL_HOST);
-        if (!is_string($host) || self::isInternalHost($host)) {
-            return null;
+            $decoded = urldecode(substr($rest, 0, $end));
+            if (preg_match('#^https?://#i', $decoded) === 1) {
+                return $decoded;
+            }
         }
 
         return $href;
@@ -126,14 +162,29 @@ final class Url
     public static function normalize(string $url): string
     {
         $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return strtolower($url);
+        }
         $host = strtolower((string) ($parts['host'] ?? ''));
         if (str_starts_with($host, 'www.')) {
             $host = substr($host, 4);
         }
-        $path = (string) ($parts['path'] ?? '');
-        $path = rtrim($path, '/');
+        $path = rtrim((string) ($parts['path'] ?? ''), '/');
 
-        return $host . $path;
+        $kept = [];
+        foreach (explode('&', (string) ($parts['query'] ?? '')) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            $name = strtolower(rawurldecode(explode('=', $pair, 2)[0]));
+            if (str_starts_with($name, 'utm_') || in_array($name, self::TRACKING_PARAMS, true)) {
+                continue;
+            }
+            $kept[] = $pair;
+        }
+        sort($kept, SORT_STRING);
+
+        return $host . $path . ($kept !== [] ? '?' . implode('&', $kept) : '');
     }
 
     public static function display(string $url): string

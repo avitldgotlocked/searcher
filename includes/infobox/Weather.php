@@ -4,33 +4,44 @@ declare(strict_types=1);
 
 namespace Searcher;
 
-final class WeatherInfobox
+final class WeatherInfobox implements InfoboxSource
 {
-    public function matches(string $query): bool
+    public function __construct(private readonly string $language = 'en')
     {
-        return $this->place($query) !== null;
     }
 
-    public function fetch(HttpClient $http, string $query): ?Infobox
+    public function matches(string $query): bool
     {
-        $place = $this->place($query);
-        if ($place === null) {
+        return $this->placeMatch($query) !== null;
+    }
+
+    public function request(string $query): ?HttpRequest
+    {
+        $match = $this->placeMatch($query);
+
+        return $match === null ? null : Geocode::request($match['place'], $this->language);
+    }
+
+    public function resolve(HttpClient $http, string $query, ?HttpResponse $response): ?Infobox
+    {
+        $match = $this->placeMatch($query);
+        if ($match === null || $response === null || !$response->ok()) {
             return null;
         }
-        $geo = Geocode::lookup($http, $place);
-        if ($geo === null) {
+        $geo = Geocode::parse($response->body);
+        if ($geo === null || ($match['loose'] && !Geocode::isNotable($geo))) {
             return null;
         }
         try {
-            $response = $http->send($this->forecastRequest($geo));
+            $forecast = $http->send($this->forecastRequest($geo));
         } catch (\Throwable) {
             return null;
         }
-        if (!$response->ok()) {
+        if (!$forecast->ok()) {
             return null;
         }
 
-        return $this->compose($geo, $response->body);
+        return $this->compose($geo, $forecast->body);
     }
 
     public function parseBundle(string $body): ?Infobox
@@ -51,15 +62,29 @@ final class WeatherInfobox
 
     public function place(string $query): ?string
     {
+        return $this->placeMatch($query)['place'] ?? null;
+    }
+
+    public function placeMatch(string $query): ?array
+    {
         $query = trim($query);
-        if (preg_match('/^(?:what(?:\'s|s)?\s+the\s+)?(?:current\s+)?(?:weather|forecast|temperature)\s+(?:in|for|at)\s+(.+?)\??$/iu', $query, $match) === 1) {
-            return Geocode::cleanPlace($match[1]);
+        if (preg_match('/^(?:what(?:\'s|s)?\s+(?:is\s+)?the\s+)?(?:current\s+)?(?:weather|forecast|temperature)\s+(?:in|for|at)\s+(.+?)\??$/iu', $query, $match) === 1) {
+            $place = Geocode::cleanPlace($match[1]);
+
+            return $place === null ? null : ['place' => $place, 'loose' => false];
         }
-        if (preg_match('/^(.+?)\s+(?:weather|forecast|temperature)\??$/iu', $query, $match) === 1) {
-            return Geocode::cleanPlace($match[1]);
-        }
-        if (preg_match('/^(?:weather|forecast|temperature)\s+(.+?)\??$/iu', $query, $match) === 1) {
-            return Geocode::cleanPlace($match[1]);
+        if (preg_match('/^(.+?)\s+(?:weather|forecast|temperature)\??$/iu', $query, $match) === 1
+            || preg_match('/^(?:weather|forecast|temperature)\s+(.+?)\??$/iu', $query, $match) === 1) {
+            $place = Geocode::cleanPlace($match[1]);
+            if ($place === null || Geocode::isCommonWord($place)) {
+                return null;
+            }
+            $words = preg_split('/\s+/u', $place) ?: [];
+            if (count($words) > 4) {
+                return null;
+            }
+
+            return ['place' => $place, 'loose' => true];
         }
 
         return null;

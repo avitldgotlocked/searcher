@@ -20,17 +20,26 @@ final class BingNewsEngine extends AbstractEngine
     {
         $params = [
             'q' => $query,
-            'setlang' => 'en',
-            'mkt' => 'en-US',
+            'setlang' => Region::language(),
+            'mkt' => Region::bingMarket(),
             'first' => (string) ($this->offset($page) + 1),
         ];
+        $interval = match (SearchContext::timeRange()) {
+            SearchContext::TIME_DAY => '7',
+            SearchContext::TIME_WEEK => '8',
+            SearchContext::TIME_MONTH => '9',
+            default => '',
+        };
+        if ($interval !== '') {
+            $params['qft'] = 'interval="' . $interval . '"';
+        }
 
         return new HttpRequest(
             'GET',
             'https://www.bing.com/news/search?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986),
             ['Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'],
             null,
-            '_EDGE_S=mkt=en-US; _EDGE_CD=m=en-us&u=en-us',
+            Region::bingCookie(),
         );
     }
 
@@ -84,11 +93,16 @@ final class BingNewsEngine extends AbstractEngine
 
     public function isBlocked(string $body): bool
     {
-        $lower = strtolower($body);
+        if (str_contains($body, 'news-card')) {
+            return false;
+        }
 
-        return str_contains($lower, 'captcha')
-            || str_contains($lower, 'unusual traffic')
-            || str_contains($lower, 'please enable cookies')
-            || str_contains($lower, 'id="challenge-form"');
+        return self::looksLikeChallenge($body)
+            || str_contains(strtolower($body), 'please enable cookies');
+    }
+
+    public function supportsTimeRange(): bool
+    {
+        return SearchContext::timeRange() !== SearchContext::TIME_YEAR;
     }
 }

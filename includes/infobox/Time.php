@@ -4,25 +4,34 @@ declare(strict_types=1);
 
 namespace Searcher;
 
-final class TimeInfobox
+final class TimeInfobox implements InfoboxSource
 {
-    public function __construct(private readonly int $now = 0)
-    {
+    public function __construct(
+        private readonly int $now = 0,
+        private readonly string $language = 'en',
+    ) {
     }
 
     public function matches(string $query): bool
     {
-        return $this->place($query) !== null;
+        return $this->placeMatch($query) !== null;
     }
 
-    public function fetch(HttpClient $http, string $query): ?Infobox
+    public function request(string $query): ?HttpRequest
     {
-        $place = $this->place($query);
-        if ($place === null) {
+        $match = $this->placeMatch($query);
+
+        return $match === null ? null : Geocode::request($match['place'], $this->language);
+    }
+
+    public function resolve(HttpClient $http, string $query, ?HttpResponse $response): ?Infobox
+    {
+        $match = $this->placeMatch($query);
+        if ($match === null || $response === null || !$response->ok()) {
             return null;
         }
-        $geo = Geocode::lookup($http, $place);
-        if ($geo === null) {
+        $geo = Geocode::parse($response->body);
+        if ($geo === null || ($match['loose'] && !Geocode::isNotable($geo))) {
             return null;
         }
 
@@ -38,24 +47,29 @@ final class TimeInfobox
 
     public function place(string $query): ?string
     {
+        return $this->placeMatch($query)['place'] ?? null;
+    }
+
+    public function placeMatch(string $query): ?array
+    {
         $query = trim($query);
-        if (preg_match('/^(?:what(?:\'s|s)?\s+)?(?:the\s+)?(?:current\s+)?time\s+(?:in|for|at)\s+(.+?)\??$/iu', $query, $match) === 1) {
-            return Geocode::cleanPlace($match[1]);
-        }
-        if (preg_match('/^what\s+time\s+is\s+it\s+(?:in|at)\s+(.+?)\??$/iu', $query, $match) === 1) {
-            return Geocode::cleanPlace($match[1]);
-        }
-        if (preg_match('/^(.+?)\s+time\??$/iu', $query, $match) === 1) {
+        if (preg_match('/^(?:what(?:\'s|s)?\s+)?(?:the\s+)?(?:current\s+)?(?:local\s+)?time\s+(?:in|for|at)\s+(.+?)\??$/iu', $query, $match) === 1
+            || preg_match('/^what\s+time\s+is\s+it\s+(?:in|at)\s+(.+?)\??$/iu', $query, $match) === 1) {
             $place = Geocode::cleanPlace($match[1]);
-            if ($place === null) {
+
+            return $place === null ? null : ['place' => $place, 'loose' => false];
+        }
+        if (preg_match('/^(.+?)\s+(?:local\s+)?time\??$/iu', $query, $match) === 1) {
+            $place = Geocode::cleanPlace($match[1]);
+            if ($place === null || Geocode::isCommonWord($place)) {
                 return null;
             }
             $words = preg_split('/\s+/u', $place) ?: [];
-            if (count($words) > 5) {
+            if (count($words) > 4) {
                 return null;
             }
 
-            return $place;
+            return ['place' => $place, 'loose' => true];
         }
 
         return null;

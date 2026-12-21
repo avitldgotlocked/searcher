@@ -26,6 +26,10 @@ final class HackerNewsEngine extends AbstractEngine
             'hitsPerPage' => (string) self::PAGE_SIZE,
             'page' => (string) max(0, $page - 1),
         ];
+        $since = SearchContext::since();
+        if ($since !== null) {
+            $params['numericFilters'] = 'created_at_i>' . $since;
+        }
 
         return new HttpRequest(
             'GET',
@@ -79,5 +83,10 @@ final class HackerNewsEngine extends AbstractEngine
     public function isBlocked(string $body): bool
     {
         return false;
+    }
+
+    public function supportsTimeRange(): bool
+    {
+        return true;
     }
 }

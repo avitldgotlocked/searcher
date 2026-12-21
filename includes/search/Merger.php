@@ -6,38 +6,57 @@ namespace Searcher;
 
 final class ResultMerger
 {
+    public const RRF_K = 60;
 
     public function merge(array $byEngine, string $primary, array $engineOrder): array
     {
-        $primary = array_key_exists($primary, $byEngine) ? $primary : Settings::normalize($primary);
-        $order = [];
-        $merged = [];
-
-        $sequence = [$primary];
+        $sequence = array_key_exists($primary, $byEngine) ? [$primary] : [];
         foreach ($engineOrder as $engineId) {
-            if ($engineId !== $primary) {
+            if ($engineId !== $primary && array_key_exists($engineId, $byEngine)) {
+                $sequence[] = $engineId;
+            }
+        }
+        foreach (array_keys($byEngine) as $engineId) {
+            if (!in_array($engineId, $sequence, true)) {
                 $sequence[] = $engineId;
             }
         }
 
-        foreach ($sequence as $engineId) {
+        $merged = [];
+        $scores = [];
+        $firstSeen = [];
+
+        foreach ($sequence as $engineIndex => $engineId) {
+            $rank = 0;
             foreach ($byEngine[$engineId] ?? [] as $result) {
-                if ($result->url === '') {
+                if (!$result instanceof SearchResult || $result->url === '') {
                     continue;
                 }
+                $rank++;
                 $key = Url::normalize($result->url);
                 if (isset($merged[$key])) {
-                    $merged[$key] = $merged[$key]->withAddedSource($engineId);
-                    continue;
+                    $merged[$key] = $merged[$key]->withAddedSource((string) $engineId);
+                } else {
+                    $merged[$key] = $result->withAddedSource((string) $engineId);
+                    $scores[$key] = 0.0;
+                    $firstSeen[$key] = [$rank, $engineIndex];
                 }
-
-                $merged[$key] = $result->withAddedSource($engineId);
-                $order[] = $key;
+                $scores[$key] += 1.0 / (self::RRF_K + $rank);
             }
         }
 
+        $keys = array_keys($merged);
+        usort($keys, static function (string $a, string $b) use ($scores, $firstSeen): int {
+            $byScore = $scores[$b] <=> $scores[$a];
+            if ($byScore !== 0 && abs($scores[$b] - $scores[$a]) > 1e-12) {
+                return $byScore;
+            }
+
+            return $firstSeen[$a] <=> $firstSeen[$b];
+        });
+
         $results = [];
-        foreach ($order as $key) {
+        foreach ($keys as $key) {
             $results[] = $merged[$key];
         }
 

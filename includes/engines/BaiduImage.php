@@ -37,6 +37,11 @@ final class BaiduImageEngine extends AbstractEngine
         );
     }
 
+    public function prepare(HttpClient $http, string $query, int $page): ?HttpRequest
+    {
+        return null;
+    }
+
     public function fetch(HttpClient $http, string $query, int $page): HttpResponse
     {
         $warmup = $http->send(new HttpRequest(
@@ -119,10 +124,10 @@ final class BaiduImageEngine extends AbstractEngine
             return true;
         }
 
-        $lower = strtolower($body);
+        if (is_array($data) && isset($data['data'])) {
+            return false;
+        }
 
-        return str_contains($lower, 'wappass.baidu.com')
-            || str_contains($lower, 'captcha')
-            || str_contains($lower, 'id="challenge-form"');
+        return str_contains(strtolower($body), 'wappass.baidu.com') || self::looksLikeChallenge($body);
     }
 }

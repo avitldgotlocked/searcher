@@ -27,10 +27,20 @@ final class YahooEngine extends AbstractEngine
         if ($page === 1) {
             $params['iscqry'] = '';
         } else {
-            $params['b'] = (string) ($page * 7 + 1);
+            $params['b'] = (string) ($this->offset($page, 7) + 1);
             $params['pz'] = '7';
             $params['bct'] = '0';
             $params['xargs'] = '0';
+        }
+
+        $btf = match (SearchContext::timeRange()) {
+            SearchContext::TIME_DAY => 'd',
+            SearchContext::TIME_WEEK => 'w',
+            SearchContext::TIME_MONTH => 'm',
+            default => '',
+        };
+        if ($btf !== '') {
+            $params['btf'] = $btf;
         }
 
         return new HttpRequest(
@@ -45,16 +55,14 @@ final class YahooEngine extends AbstractEngine
         );
     }
 
-    public function fetch(HttpClient $http, string $query, int $page): HttpResponse
+    public function finish(HttpClient $http, HttpRequest $request, HttpResponse $response): HttpResponse
     {
-        $request = $this->buildRequest($query, $page);
-        $response = $http->send($request);
-        for ($attempt = 1; $attempt <= 3 && $this->isTransientFailure($response); $attempt++) {
-            usleep(250000 * $attempt);
-            $response = $http->send($request);
-        }
+        return $this->retry($http, $request, $response, fn (HttpResponse $r): bool => $this->isTransientFailure($r));
+    }
 
-        return $response;
+    public function supportsTimeRange(): bool
+    {
+        return SearchContext::timeRange() !== SearchContext::TIME_YEAR;
     }
 
     private function isTransientFailure(HttpResponse $response): bool
@@ -114,9 +122,6 @@ final class YahooEngine extends AbstractEngine
 
     public function isBlocked(string $body): bool
     {
-        $lower = strtolower($body);
-
-        return str_contains($lower, 'captcha')
-            || str_contains($lower, 'sorry, we have detected unusual traffic');
+        return self::looksLikeChallenge($body, 'algo-sr');
     }
 }

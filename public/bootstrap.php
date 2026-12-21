@@ -20,5 +20,6 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('X-Frame-Options: DENY');
 header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
-header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src http: https:; connect-src 'self'; font-src 'none'; object-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'");
+$imgSrc = \Searcher\ImageProxy::enabled() ? "'self'" : "'self' http: https:";
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src {$imgSrc}; connect-src 'self'; font-src 'none'; object-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'");
 header('Cross-Origin-Opener-Policy: same-origin');

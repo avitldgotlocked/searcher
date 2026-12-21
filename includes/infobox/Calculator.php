@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Searcher;
 
-final class CalculatorInfobox
+final class CalculatorInfobox implements InfoboxSource
 {
     public function matches(string $query): bool
     {
@@ -18,13 +18,33 @@ final class CalculatorInfobox
         if (preg_match('/\d/', $query) !== 1 || preg_match('/[+\-*\/^]/', $query) !== 1) {
             return false;
         }
+        if (self::looksLikeIdentifier($query)) {
+            return false;
+        }
 
         return preg_match('/^[0-9+\-*\/().\s^]+$/', $query) === 1;
     }
 
-    public function fetch(HttpClient $http, string $query): ?Infobox
+    public function request(string $query): ?HttpRequest
+    {
+        return null;
+    }
+
+    public function resolve(HttpClient $http, string $query, ?HttpResponse $response): ?Infobox
     {
         return $this->box($query);
+    }
+
+    private static function looksLikeIdentifier(string $query): bool
+    {
+        $query = trim($query);
+
+        return preg_match('/^\d+(?:-\d+){2,}$/', $query) === 1
+            || preg_match('/^\d{3}-\d{4}$/', $query) === 1
+            || preg_match('/^\(\d{3}\)\s*\d{3}-\d{4}$/', $query) === 1
+            || preg_match('/^\+?\d{1,3}[\s-]\d{2,4}[\s-]\d{3,4}(?:[\s-]\d{3,4})?$/', $query) === 1
+            || preg_match('/^\d{1,2}\/\d{1,2}\/\d{2,4}$/', $query) === 1
+            || preg_match('/^\d{4}-\d{2}$/', $query) === 1;
     }
 
     public function evaluate(string $query): ?string
@@ -203,10 +223,13 @@ final class CalculatorInfobox
         return count($stack) === 1 ? $stack[0] : null;
     }
 
-    private static function format(float $value): string
+    public static function format(float $value): string
     {
-        if (abs($value - round($value)) < 1e-10) {
+        if (abs($value) < 1e15 && abs($value - round($value)) < 1e-10) {
             return (string) (int) round($value);
+        }
+        if (abs($value) >= 1e15) {
+            return str_replace('+', '', sprintf('%.12g', $value));
         }
 
         $text = rtrim(rtrim(sprintf('%.10f', $value), '0'), '.');

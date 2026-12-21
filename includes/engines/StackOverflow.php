@@ -6,6 +6,7 @@ namespace Searcher;
 
 final class StackOverflowEngine extends AbstractEngine
 {
+    public const ENV_KEY = 'SEARCHER_STACKEXCHANGE_KEY';
     private const PAGE_SIZE = 10;
 
     public function id(): string
@@ -29,6 +30,14 @@ final class StackOverflowEngine extends AbstractEngine
             'page' => (string) max(1, $page),
             'filter' => 'default',
         ];
+        $since = SearchContext::since();
+        if ($since !== null) {
+            $params['fromdate'] = (string) $since;
+        }
+        $key = Env::get(self::ENV_KEY);
+        if ($key !== '' && preg_match('/^[A-Za-z0-9()*._-]{1,64}$/', $key) === 1) {
+            $params['key'] = $key;
+        }
 
         return new HttpRequest(
             'GET',
@@ -80,5 +89,10 @@ final class StackOverflowEngine extends AbstractEngine
         $data = json_decode($body, true);
 
         return is_array($data) && isset($data['error_id']);
+    }
+
+    public function supportsTimeRange(): bool
+    {
+        return true;
     }
 }

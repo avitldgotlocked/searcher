@@ -11,6 +11,10 @@ if ($isImages) {
 }
 $resultCount = count($results ?? []);
 $primaryLabel = \Searcher\Engines::LABELS[$primary ?? ''] ?? (string) ($primary ?? '');
+$usedLabels = array_map(static fn ($id) => \Searcher\Engines::LABELS[$id] ?? (string) $id, $used ?? []);
+$viaLabel = $usedLabels !== [] ? implode(' + ', $usedLabels) : $primaryLabel;
+$timeRange = \Searcher\SearchContext::normalizeTimeRange($timeRange ?? '');
+$timeSupported = $timeSupported ?? true;
 $hasInfobox = ($infobox ?? null) instanceof \Searcher\Infobox && $infobox->url !== '';
 
 $currentPage = (int) ($page ?? 1);
@@ -21,13 +25,34 @@ if ($lastPage < $currentPage) {
 if ($lastPage > \Searcher\SearchService::MAX_PAGE) {
     $lastPage = \Searcher\SearchService::MAX_PAGE;
 }
-$pageHref = static function (int $p) use ($query, $category): string {
-    return '/search.php?' . http_build_query(['q' => $query, 'p' => $p, 'cat' => $category ?? \Searcher\SearchService::CATEGORY_GENERAL], '', '&', PHP_QUERY_RFC3986);
+$searchHref = static function (array $overrides) use ($query, $category, $timeRange): string {
+    $params = array_merge(['q' => $query, 'cat' => $category ?? \Searcher\SearchService::CATEGORY_GENERAL, 't' => $timeRange], $overrides);
+    if (($params['cat'] ?? '') === \Searcher\SearchService::CATEGORY_GENERAL) {
+        unset($params['cat']);
+    }
+    if (($params['t'] ?? '') === '') {
+        unset($params['t']);
+    }
+
+    return '/search.php?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
 };
+$pageHref = static fn (int $p): string => $searchHref(['p' => $p]);
 ?>
 <main id="content" class="results<?= $isImages ? ' results-images' : '' ?>">
     <div class="results-shell">
         <div class="results-main">
+            <nav class="time-filter" aria-label="Time range">
+                <?php foreach (\Searcher\SearchContext::TIME_LABELS as $range => $label): ?>
+                    <?php if ($range === $timeRange): ?>
+                        <span class="time-option current" aria-current="true"><?= \Searcher\View::e($label) ?></span>
+                    <?php else: ?>
+                        <a class="time-option" href="<?= \Searcher\View::e($searchHref(['t' => $range, 'p' => null])) ?>"><?= \Searcher\View::e($label) ?></a>
+                    <?php endif; ?>
+                <?php endforeach; ?>
+            </nav>
+            <?php if (!$timeSupported): ?>
+                <p class="notice" role="status"><?= \Searcher\View::icon('alert') ?><span><?= \Searcher\View::e($viaLabel) ?> cannot filter by date for this range, so results may be older.</span></p>
+            <?php endif; ?>
             <?php if ($resultCount === 0): ?>
                 <div class="empty-state">
                     <span class="empty-icon"><?= \Searcher\View::icon('search-x') ?></span>
@@ -39,20 +64,20 @@ $pageHref = static function (int $p) use ($query, $category): string {
                 <p class="results-meta">
                     <?= $resultCount ?> result<?= $resultCount === 1 ? '' : 's' ?>
                     · Page <?= $currentPage ?>
-                    <?php if (!$isForums && $primaryLabel !== ''): ?>
-                        · via <?= \Searcher\View::e($primaryLabel) ?>
+                    <?php if ($viaLabel !== ''): ?>
+                        · via <?= \Searcher\View::e($viaLabel) ?>
                     <?php endif; ?>
                 </p>
-                <?php if (($errors ?? []) !== []): ?>
-                    <p class="notice" role="status"><?= \Searcher\View::icon('alert') ?><span><?= \Searcher\View::e(implode(' ', array_values($errors))) ?> Showing <?= \Searcher\View::e($primaryLabel) ?> instead.</span></p>
+                <?php if (($notice ?? null) !== null && $notice !== ''): ?>
+                    <p class="notice" role="status"><?= \Searcher\View::icon('alert') ?><span><?= \Searcher\View::e($notice) ?></span></p>
                 <?php endif; ?>
 
                 <?php if ($isImages): ?>
                     <ul class="image-grid">
                         <?php foreach ($results as $result): ?>
                             <?php
-                                $full = \Searcher\View::url((string) ($result->imageUrl ?? $result->thumbnailUrl ?? ''));
-                                $thumb = \Searcher\View::url((string) ($result->thumbnailUrl ?? $result->imageUrl ?? ''));
+                                $full = \Searcher\ImageProxy::src($result->imageUrl ?? $result->thumbnailUrl);
+                                $thumb = \Searcher\ImageProxy::src($result->thumbnailUrl ?? $result->imageUrl);
                                 $pageUrl = \Searcher\View::url($result->url);
                             ?>
                             <?php if ($thumb !== '' && $pageUrl !== ''): ?>
@@ -148,9 +173,9 @@ $pageHref = static function (int $p) use ($query, $category): string {
         <?php if ($hasInfobox && !$isImages): ?>
             <aside class="results-aside" aria-label="Quick answer">
                 <div class="infobox">
-                    <?php if ($infobox->imageUrl !== null && \Searcher\View::url($infobox->imageUrl) !== ''): ?>
+                    <?php if ($infobox->imageUrl !== null && \Searcher\ImageProxy::src($infobox->imageUrl) !== ''): ?>
                         <div class="infobox-media">
-                            <img class="infobox-image" src="<?= \Searcher\View::url($infobox->imageUrl) ?>" alt="" referrerpolicy="no-referrer">
+                            <img class="infobox-image" src="<?= \Searcher\ImageProxy::src($infobox->imageUrl) ?>" alt="" referrerpolicy="no-referrer">
                         </div>
                     <?php endif; ?>
                     <div class="infobox-body">

@@ -79,10 +79,6 @@ final class SearchMySiteEngine extends AbstractEngine
 
     public function isBlocked(string $body): bool
     {
-        $lower = strtolower($body);
-
-        return str_contains($lower, 'captcha')
-            || str_contains($lower, 'id="challenge-form"')
-            || str_contains($lower, 'unusual traffic');
+        return self::looksLikeChallenge($body, 'search-result');
     }
 }

@@ -2017,6 +2017,119 @@ a.page-btn:hover {
     }
 }
 
+.time-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 18px;
+}
+
+.time-option {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease);
+}
+
+a.time-option:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.time-option.current {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+.field-spaced {
+    margin-top: 22px;
+}
+
+.field-help {
+    margin: -4px 0 12px;
+}
+
+.select {
+    width: 100%;
+    max-width: 340px;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text);
+    font-size: 14px;
+}
+
+.select:focus-visible,
+.share-link:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+.share-link {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text-2);
+    font-family: var(--mono);
+    font-size: 13px;
+}
+
+.settings-notice {
+    margin: 20px max(var(--gutter), calc((100% - 1040px) / 2 + var(--gutter))) 0;
+}
+
+.settings-shell-single {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 760px;
+}
+
+.settings-header code,
+.bang-row code {
+    padding: 1px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-2);
+    font-family: var(--mono);
+    font-size: 0.92em;
+}
+
+.bang-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 8px 16px;
+    margin: 0;
+}
+
+.bang-row {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+}
+
+.bang-row dt {
+    min-width: 64px;
+}
+
+.bang-row dd {
+    margin: 0;
+    color: var(--text-2);
+    font-size: 14px;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

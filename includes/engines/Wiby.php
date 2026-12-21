@@ -75,6 +75,6 @@ final class WibyEngine extends AbstractEngine
 
     public function isBlocked(string $body): bool
     {
-        return str_contains(strtolower($body), 'captcha');
+        return self::looksLikeChallenge($body, 'tlink');
     }
 }

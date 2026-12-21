@@ -121,7 +121,7 @@
                 if (input.value.trim() !== value) {
                     return;
                 }
-                const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
+                const suggestions = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
                 render(suggestions.filter((item) => typeof item === "string" && item.trim() !== ""));
             } catch (error) {
                 if (error && error.name === "AbortError") {

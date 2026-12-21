@@ -8,12 +8,37 @@ final class Autocomplete
 {
     public const MAX_ITEMS = 8;
 
+    public function __construct(
+        private readonly ?Cache $cache = null,
+        private readonly int $ttl = 0,
+    ) {
+    }
+
     public function suggest(HttpClient $http, string $query): array
     {
         $query = trim($query);
         if ($query === '') {
             return [];
         }
+
+        $key = 'suggest|' . Region::current() . '|' . strtolower($query);
+        if ($this->cache !== null && $this->ttl > 0) {
+            $cached = $this->cache->get($key);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+
+        $suggestions = $this->fetch($http, $query);
+        if ($suggestions !== [] && $this->cache !== null && $this->ttl > 0) {
+            $this->cache->set($key, $suggestions, max($this->ttl, 3600));
+        }
+
+        return $suggestions;
+    }
+
+    private function fetch(HttpClient $http, string $query): array
+    {
 
         foreach ($this->requests($query) as $request) {
             try {
@@ -77,12 +102,13 @@ final class Autocomplete
 
     private function requests(string $query): array
     {
-        $encoded = http_build_query(['q' => $query], '', '&', PHP_QUERY_RFC3986);
         $accept = ['Accept: application/json, text/javascript, */*;q=0.8'];
+        $ddg = http_build_query(['q' => $query, 'type' => 'list', 'kl' => Region::duckDuckGo()], '', '&', PHP_QUERY_RFC3986);
+        $google = http_build_query(['client' => 'firefox', 'q' => $query, 'hl' => Region::language()], '', '&', PHP_QUERY_RFC3986);
 
         return [
-            new HttpRequest('GET', 'https://duckduckgo.com/ac/?type=list&' . $encoded, $accept),
-            new HttpRequest('GET', 'https://suggestqueries.google.com/complete/search?client=firefox&' . $encoded, $accept),
+            new HttpRequest('GET', 'https://duckduckgo.com/ac/?' . $ddg, $accept),
+            new HttpRequest('GET', 'https://suggestqueries.google.com/complete/search?' . $google, $accept),
         ];
     }
 }

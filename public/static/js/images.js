@@ -34,7 +34,7 @@
             return false;
         }
         try {
-            const parsed = new URL(value);
+            const parsed = new URL(value, window.location.origin);
             return parsed.protocol === 'http:' || parsed.protocol === 'https:';
         } catch {
             return false;

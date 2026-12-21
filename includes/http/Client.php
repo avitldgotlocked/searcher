@@ -28,7 +28,6 @@ final class HttpClient
         $handle = $this->createHandle($request);
         $body = curl_exec($handle);
         $response = $this->toResponse($handle, $body);
-        curl_close($handle);
 
         return $response;
     }
@@ -60,7 +59,6 @@ final class HttpClient
             $body = curl_multi_getcontent($handle);
             $responses[$id] = $this->toResponse($handle, $body);
             curl_multi_remove_handle($multi, $handle);
-            curl_close($handle);
         }
 
         curl_multi_close($multi);

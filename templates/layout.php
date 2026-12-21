@@ -28,6 +28,7 @@ $colorScheme = match ($layoutMode) {
             <p>Private by design: no tracking, no profiles. Licensed under BSD 2-Clause.</p>
             <nav class="footer-links" aria-label="Footer">
                 <a href="/settings.php"><?= \Searcher\View::icon('sliders') ?> Settings</a>
+                <a href="/bangs.php"><?= \Searcher\View::icon('search') ?> Bangs</a>
                 <a href="<?= \Searcher\View::url('https://github.com/avitldgotlocked/searcher') ?>" rel="noopener noreferrer"><?= \Searcher\View::icon('github') ?> Source</a>
             </nav>
         </div>

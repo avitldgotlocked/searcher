@@ -270,12 +270,6 @@ final class ProxyConfig
 
     private static function env(string $name): string
     {
-        $value = getenv($name);
-        if ($value === false || $value === '') {
-            $fallback = $_ENV[$name] ?? $_SERVER[$name] ?? '';
-            $value = is_string($fallback) ? $fallback : '';
-        }
-
-        return trim($value);
+        return Env::get($name);
     }
 }

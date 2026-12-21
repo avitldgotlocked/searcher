@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Searcher;
 
-final class IpInfobox
+final class IpInfobox implements InfoboxSource
 {
     public function __construct(private readonly string $ip = '')
     {
@@ -34,7 +34,12 @@ final class IpInfobox
         ], true);
     }
 
-    public function fetch(HttpClient $http, string $query): ?Infobox
+    public function request(string $query): ?HttpRequest
+    {
+        return null;
+    }
+
+    public function resolve(HttpClient $http, string $query, ?HttpResponse $response): ?Infobox
     {
         return $this->box();
     }

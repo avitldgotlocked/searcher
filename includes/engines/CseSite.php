@@ -36,6 +36,16 @@ final class CseSiteEngine extends AbstractEngine
         return $this->inner->fetch($http, $this->scopedQuery($query), $page);
     }
 
+    public function prepare(HttpClient $http, string $query, int $page): ?HttpRequest
+    {
+        return $this->inner->prepare($http, $this->scopedQuery($query), $page);
+    }
+
+    public function finish(HttpClient $http, HttpRequest $request, HttpResponse $response): HttpResponse
+    {
+        return $this->inner->finish($http, $request, $response);
+    }
+
     public function parse(string $body): array
     {
         return $this->inner->parse($body);
