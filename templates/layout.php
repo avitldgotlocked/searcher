@@ -30,6 +30,7 @@ $colorScheme = match ($layoutMode) {
                 <a href="/settings.php"><?= \Searcher\View::icon('sliders') ?> Settings</a>
                 <a href="/bangs.php"><?= \Searcher\View::icon('search') ?> Bangs</a>
                 <a href="<?= \Searcher\View::url('https://github.com/avitldgotlocked/searcher') ?>" rel="noopener noreferrer"><?= \Searcher\View::icon('github') ?> Source</a>
+                <a href="<?= \Searcher\View::url('https://ko-fi.com/avitldvd') ?>" rel="noopener noreferrer"><?= \Searcher\View::icon('heart') ?> Donate</a>
             </nav>
         </div>
     </footer>

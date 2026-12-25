@@ -19,7 +19,7 @@ COPY opensearch.xml.example /app/opensearch.xml.example
 COPY docker /app/docker
 COPY config /app/config
 COPY bin /app/bin
-ENV SEARCHER_WORKERS="8" \
+ENV SEARCHER_WORKERS="16" \
     SEARCHER_CACHE_DIR="/tmp/searcher-cache" \
     SEARCHER_DEFAULT_PRIMARY="" \
     SEARCHER_DEFAULT_IMAGE_ENGINE="" \

@@ -8,7 +8,8 @@ $openInNewTab = $openInNewTab ?? false;
 $showSnippets = $showSnippets ?? true;
 $safesearch = $safesearch ?? \Searcher\Settings::SAFESEARCH_OFF;
 $imageChoice = $imageChoice ?? \Searcher\Settings::IMAGE_AUTO;
-$extraEngines = $extraEngines ?? [];
+$combine = $combine ?? false;
+$combineEngines = $combineEngines ?? [];
 $region = $region ?? \Searcher\Region::DEFAULT;
 $regions = $regions ?? \Searcher\Region::labels();
 $restored = !empty($restored);
@@ -122,17 +123,26 @@ $engineCards = static function (string $name, string $type, array $labels, array
                     <div class="engine-grid">
                         <?php $engineCards('primary', 'radio', $engines, \Searcher\Engines::DESCRIPTIONS, static fn ($id) => $primary === $id); ?>
                     </div>
-                    <div class="field field-spaced">
-                        <span class="field-label" id="extra-label">Also search with (up to <?= \Searcher\Settings::MAX_EXTRA_ENGINES ?>)</span>
-                        <p class="section-help field-help">Queried at the same time as the source above. Results are merged and ranked, and pages found by several engines move up.</p>
-                        <div class="pill-row" role="group" aria-labelledby="extra-label">
-                            <?php foreach ($engines as $id => $label): ?>
-                                <label class="pill">
-                                    <input class="sr-input" type="checkbox" name="extra_engines[]" value="<?= \Searcher\View::e($id) ?>"<?= in_array($id, $extraEngines, true) ? ' checked' : '' ?>>
-                                    <span><?= \Searcher\View::e($label) ?></span>
-                                </label>
-                            <?php endforeach; ?>
-                        </div>
+                    <div class="combine">
+                        <label class="toggle">
+                            <input class="sr-input" type="checkbox" name="combine" value="1"<?= $combine ? ' checked' : '' ?>>
+                            <span class="toggle-text">
+                                <strong>Combine several engines</strong>
+                                <span class="toggle-help">Search the engines you pick at the same time, instead of the single one above. Pages that more of them agree on rank higher.</span>
+                            </span>
+                            <span class="switch" aria-hidden="true"></span>
+                        </label>
+                        <fieldset class="combine-engines">
+                            <legend class="field-label">Engines to combine</legend>
+                            <div class="pill-row">
+                                <?php foreach ($engines as $id => $label): ?>
+                                    <label class="pill">
+                                        <input class="sr-input" type="checkbox" name="combine_engines[]" value="<?= \Searcher\View::e($id) ?>"<?= in_array($id, $combineEngines, true) ? ' checked' : '' ?>>
+                                        <span><?= \Searcher\View::e($label) ?></span>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
+                        </fieldset>
                     </div>
                 </section>
 
@@ -210,7 +220,7 @@ $engineCards = static function (string $name, string $type, array $labels, array
                             <input class="sr-input" type="checkbox" name="infobox" value="1"<?= $showInfobox ? ' checked' : '' ?>>
                             <span class="toggle-text">
                                 <strong>Infoboxes</strong>
-                                <span class="toggle-help">Quick answers for Wikipedia, weather, time, your IP, and calculations.</span>
+                                <span class="toggle-help">Quick answers such as Wikipedia, weather, translations, definitions, conversions, and calculations.</span>
                             </span>
                             <span class="switch" aria-hidden="true"></span>
                         </label>

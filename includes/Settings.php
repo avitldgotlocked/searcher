@@ -19,7 +19,6 @@ final class Settings
     public const ENV_DEFAULT_EXTRA = 'SEARCHER_DEFAULT_EXTRA_ENGINES';
     public const CSRF_COOKIE = 'searcher_csrf';
     public const IMAGE_AUTO = 'auto';
-    public const MAX_EXTRA_ENGINES = 3;
 
     public const SAFESEARCH_OFF = 'off';
     public const SAFESEARCH_MODERATE = 'moderate';
@@ -289,40 +288,45 @@ final class Settings
         return $raw === '' ? [] : self::normalizeEngineList($raw);
     }
 
-    public static function extraEngines(?array $cookie = null): array
+    public static function combine(?array $cookie = null): bool
+    {
+        $extra = self::prefs($cookie)['extra_engines'] ?? self::defaultExtraEngines();
+
+        return self::boolPref('combine', self::normalizeEngineList($extra) !== [], $cookie);
+    }
+
+    public static function combineEngines(?array $cookie = null): array
     {
         $prefs = self::prefs($cookie);
-        $list = array_key_exists('extra_engines', $prefs)
-            ? self::normalizeEngineList($prefs['extra_engines'])
-            : self::defaultExtraEngines();
-        $primary = self::primary($cookie);
+        $selected = self::normalizeEngineList($prefs['combine_engines'] ?? []);
+        if ($selected !== []) {
+            return $selected;
+        }
 
-        return array_values(array_filter($list, static fn (string $id): bool => $id !== $primary));
+        $extra = self::normalizeEngineList($prefs['extra_engines'] ?? self::defaultExtraEngines());
+
+        return self::normalizeEngineList([
+            self::primary($cookie),
+            ...($extra !== [] ? $extra : [self::fallbackEngine($cookie)]),
+        ]);
     }
 
     public static function normalizeEngineList(mixed $values): array
     {
         if (is_string($values)) {
-            $values = $values === '' ? [] : (preg_split('/[,\s]+/', $values) ?: []);
+            $values = preg_split('/[,\s]+/', $values) ?: [];
         }
         if (!is_array($values)) {
             return [];
         }
-        $selected = [];
+        $wanted = [];
         foreach ($values as $value) {
-            if (!is_string($value)) {
-                continue;
-            }
-            $id = strtolower(trim($value));
-            if (in_array($id, Engines::IDS, true) && !in_array($id, $selected, true)) {
-                $selected[] = $id;
-            }
-            if (count($selected) >= self::MAX_EXTRA_ENGINES) {
-                break;
+            if (is_string($value)) {
+                $wanted[] = strtolower(trim($value));
             }
         }
 
-        return $selected;
+        return array_values(array_intersect(Engines::IDS, $wanted));
     }
 
     public static function bingAdlt(?array $cookie = null): string
@@ -368,6 +372,8 @@ final class Settings
     public static function fromPost(array $post): array
     {
         $primary = self::normalize((string) ($post['primary'] ?? ''));
+        $extra = self::normalizeEngineList($post['extra_engines'] ?? []);
+        $combineEngines = self::normalizeEngineList($post['combine_engines'] ?? ($extra === [] ? [] : [$primary, ...$extra]));
         $prefs = [
             'infobox' => isset($post['infobox']) ? '1' : '0',
             'new_tab' => isset($post['new_tab']) ? '1' : '0',
@@ -380,10 +386,8 @@ final class Settings
             'theme' => self::normalizeTheme((string) ($post['theme'] ?? '')),
             'mode' => self::normalizeMode((string) ($post['mode'] ?? '')),
             'region' => Region::normalize((string) ($post['region'] ?? '')),
-            'extra_engines' => array_values(array_filter(
-                self::normalizeEngineList($post['extra_engines'] ?? []),
-                static fn (string $id): bool => $id !== $primary,
-            )),
+            'combine' => isset($post['combine']) || $extra !== [] ? '1' : '0',
+            'combine_engines' => $combineEngines,
         ];
 
         return [$primary, $prefs];
@@ -401,9 +405,9 @@ final class Settings
             'theme' => self::theme($cookie),
             'mode' => self::mode($cookie),
             'region' => self::region($cookie),
-            'extra_engines' => self::extraEngines($cookie),
+            'combine_engines' => self::combineEngines($cookie),
         ];
-        foreach (['infobox' => self::showInfobox($cookie), 'new_tab' => self::openInNewTab($cookie), 'snippets' => self::showSnippets($cookie)] as $key => $on) {
+        foreach (['combine' => self::combine($cookie), 'infobox' => self::showInfobox($cookie), 'new_tab' => self::openInNewTab($cookie), 'snippets' => self::showSnippets($cookie)] as $key => $on) {
             if ($on) {
                 $post[$key] = '1';
             }

@@ -13,6 +13,8 @@ final class Infobox
     public readonly string $source;
     public readonly array $facts;
     public readonly string $hero;
+    public readonly string $swatch;
+    public readonly bool $private;
 
     public function __construct(
         string $title,
@@ -22,6 +24,8 @@ final class Infobox
         string $source = 'Wikipedia',
         array $facts = [],
         string $hero = '',
+        string $swatch = '',
+        bool $private = false,
     ) {
         $this->title = HtmlDocument::plain($title);
         $this->extract = HtmlDocument::plain($extract);
@@ -31,6 +35,8 @@ final class Infobox
         $this->source = $source !== '' ? $source : 'Wikipedia';
         $this->facts = self::plainFacts($facts);
         $this->hero = HtmlDocument::plain($hero);
+        $this->swatch = preg_match('/^#[0-9a-f]{6}$/D', $swatch) === 1 ? $swatch : '';
+        $this->private = $private;
     }
 
     private static function plainFacts(array $facts): array

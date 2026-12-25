@@ -46,7 +46,7 @@ abstract class AbstractEngine implements Engine
     protected function retry(HttpClient $http, HttpRequest $request, HttpResponse $response, callable $isTransient, int $attempts = 3): HttpResponse
     {
         for ($attempt = 1; $attempt <= $attempts && $isTransient($response); $attempt++) {
-            usleep(250000 * $attempt);
+            $http->pause(250000 * $attempt);
             $response = $http->send($request);
         }
 

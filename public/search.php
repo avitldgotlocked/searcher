@@ -41,6 +41,10 @@ if (!(new RateLimiter(Cache::shared()))->allow(RateLimiter::SEARCH, SearchServic
 $page = SearchService::normalizePage($_GET['p'] ?? 1);
 $outcome = SearchService::fromEnvironment()->search($query, Settings::primary(), $page, $category, null, null, $timeRange);
 
+if ($outcome['infobox']?->private === true) {
+    header('Cache-Control: no-store');
+}
+
 View::render('results', [
     'pageTitle' => $outcome['query'] . ' · Searcher',
     'query' => $outcome['query'],

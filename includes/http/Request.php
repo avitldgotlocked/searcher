@@ -12,6 +12,7 @@ final class HttpRequest
         public readonly array $headers = [],
         public readonly ?string $body = null,
         public readonly ?string $cookie = null,
+        public readonly bool $direct = false,
     ) {
     }
 }

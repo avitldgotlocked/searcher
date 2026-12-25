@@ -15,7 +15,7 @@ $usedLabels = array_map(static fn ($id) => \Searcher\Engines::LABELS[$id] ?? (st
 $viaLabel = $usedLabels !== [] ? implode(' + ', $usedLabels) : $primaryLabel;
 $timeRange = \Searcher\SearchContext::normalizeTimeRange($timeRange ?? '');
 $timeSupported = $timeSupported ?? true;
-$hasInfobox = ($infobox ?? null) instanceof \Searcher\Infobox && $infobox->url !== '';
+$hasInfobox = ($infobox ?? null) instanceof \Searcher\Infobox;
 
 $currentPage = (int) ($page ?? 1);
 $lastPage = (int) ($lastPage ?? $currentPage);
@@ -76,8 +76,8 @@ $pageHref = static fn (int $p): string => $searchHref(['p' => $p]);
                     <ul class="image-grid">
                         <?php foreach ($results as $result): ?>
                             <?php
-                                $full = \Searcher\ImageProxy::src($result->imageUrl ?? $result->thumbnailUrl);
-                                $thumb = \Searcher\ImageProxy::src($result->thumbnailUrl ?? $result->imageUrl);
+                                $full = \Searcher\View::image($result->imageUrl ?? $result->thumbnailUrl);
+                                $thumb = \Searcher\View::image($result->thumbnailUrl ?? $result->imageUrl);
                                 $pageUrl = \Searcher\View::url($result->url);
                             ?>
                             <?php if ($thumb !== '' && $pageUrl !== ''): ?>
@@ -173,16 +173,19 @@ $pageHref = static fn (int $p): string => $searchHref(['p' => $p]);
         <?php if ($hasInfobox && !$isImages): ?>
             <aside class="results-aside" aria-label="Quick answer">
                 <div class="infobox">
-                    <?php if ($infobox->imageUrl !== null && \Searcher\ImageProxy::src($infobox->imageUrl) !== ''): ?>
+                    <?php if ($infobox->imageUrl !== null && \Searcher\View::image($infobox->imageUrl) !== ''): ?>
                         <div class="infobox-media">
-                            <img class="infobox-image" src="<?= \Searcher\ImageProxy::src($infobox->imageUrl) ?>" alt="" referrerpolicy="no-referrer">
+                            <img class="infobox-image" src="<?= \Searcher\View::image($infobox->imageUrl) ?>" alt="" referrerpolicy="no-referrer">
                         </div>
+                    <?php endif; ?>
+                    <?php if ($infobox->swatch !== ''): ?>
+                        <svg class="infobox-swatch" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"><rect width="1" height="1" fill="<?= \Searcher\View::e($infobox->swatch) ?>"/></svg>
                     <?php endif; ?>
                     <div class="infobox-body">
                         <p class="infobox-kicker"><?= \Searcher\View::e($infobox->source) ?></p>
                         <h2 class="infobox-title"><?= \Searcher\View::e($infobox->title) ?></h2>
                         <?php if ($infobox->hero !== ''): ?>
-                            <p class="infobox-hero"><?= \Searcher\View::e($infobox->hero) ?></p>
+                            <p class="infobox-hero<?= preg_match('/^.{17}/us', $infobox->hero) === 1 ? ' is-long' : '' ?>"><?= \Searcher\View::e($infobox->hero) ?></p>
                         <?php endif; ?>
                         <?php if ($infobox->extract !== ''): ?>
                             <p class="infobox-extract"><?= \Searcher\View::e($infobox->extract) ?></p>
@@ -195,7 +198,9 @@ $pageHref = static fn (int $p): string => $searchHref(['p' => $p]);
                                 <?php endforeach; ?>
                             </dl>
                         <?php endif; ?>
-                        <a class="infobox-link" href="<?= \Searcher\View::url($infobox->url) ?>"<?= $linkAttrs ?>>Learn more <?= \Searcher\View::icon('external') ?></a>
+                        <?php if ($infobox->url !== ''): ?>
+                            <a class="infobox-link" href="<?= \Searcher\View::url($infobox->url) ?>"<?= $linkAttrs ?>>Learn more <?= \Searcher\View::icon('external') ?></a>
+                        <?php endif; ?>
                     </div>
                 </div>
             </aside>

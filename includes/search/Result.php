@@ -56,6 +56,23 @@ final class SearchResult
         );
     }
 
+    public function withFallbackSnippet(string $snippet): self
+    {
+        if ($this->snippet !== '' || $snippet === '') {
+            return $this;
+        }
+
+        return new self(
+            $this->title,
+            $this->url,
+            $this->displayUrl,
+            $snippet,
+            $this->sources,
+            $this->imageUrl,
+            $this->thumbnailUrl,
+        );
+    }
+
     public function isImage(): bool
     {
         return $this->thumbnailUrl !== null || $this->imageUrl !== null;

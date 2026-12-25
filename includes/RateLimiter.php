@@ -32,25 +32,29 @@ final class RateLimiter
     public function allow(string $bucket, string $ip, ?int $limit = null, ?int $now = null): bool
     {
         $limit ??= self::limitFor($bucket);
-        if ($limit <= 0 || $ip === '' || !$this->cache->writable()) {
+        $failOpen = $bucket !== self::IMAGES;
+        if ($limit <= 0 || ($ip === '' && $failOpen)) {
             return true;
+        }
+        if (!$this->cache->writable() || !Secret::available()) {
+            return $failOpen;
         }
 
         $now ??= time();
         $dir = $this->cache->dir() . DIRECTORY_SEPARATOR . 'rl';
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
-            return true;
+            return $failOpen;
         }
 
-        $path = $dir . DIRECTORY_SEPARATOR . Secret::sign($bucket . '|' . $ip, 40);
+        $path = $dir . DIRECTORY_SEPARATOR . Secret::sign($bucket . '|' . self::network($ip), 40);
         $handle = @fopen($path, 'c+');
         if ($handle === false) {
-            return true;
+            return $failOpen;
         }
 
         try {
             if (!flock($handle, LOCK_EX)) {
-                return true;
+                return $failOpen;
             }
             $raw = stream_get_contents($handle);
             [$start, $count] = array_map('intval', explode(' ', is_string($raw) && $raw !== '' ? $raw : '0 0') + [0, 0]);
@@ -73,6 +77,38 @@ final class RateLimiter
         } finally {
             fclose($handle);
         }
+    }
+
+    public function slot(string $bucket, int $slots, float $waitSeconds): mixed
+    {
+        $dir = $this->cache->dir() . DIRECTORY_SEPARATOR . 'slots';
+        if (!$this->cache->writable() || (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir))) {
+            return null;
+        }
+
+        $deadline = microtime(true) + $waitSeconds;
+        do {
+            for ($index = 0; $index < $slots; $index++) {
+                $handle = @fopen($dir . DIRECTORY_SEPARATOR . $bucket . '-' . $index, 'c');
+                if ($handle === false) {
+                    continue;
+                }
+                if (flock($handle, LOCK_EX | LOCK_NB)) {
+                    return $handle;
+                }
+                fclose($handle);
+            }
+            usleep(50000);
+        } while (microtime(true) < $deadline);
+
+        return null;
+    }
+
+    public static function network(string $ip): string
+    {
+        $packed = @inet_pton($ip);
+
+        return $packed !== false && strlen($packed) === 16 ? bin2hex(substr($packed, 0, 8)) : $ip;
     }
 
     public static function reject(bool $json = false): never

@@ -4,245 +4,272 @@ declare(strict_types=1);
 
 namespace Searcher;
 
+use Composer\CaBundle\CaBundle;
+
 final class ImageProxy
 {
     public const ENV_ENABLED = 'SEARCHER_IMAGE_PROXY';
-    public const ENDPOINT = '/img.php';
-    public const MAX_BYTES = 8 * 1024 * 1024;
-    public const MAX_REDIRECTS = 3;
+    public const MAX_BYTES = 10485760;
 
-    private const TYPES = [
-        'image/jpeg',
-        'image/jpg',
-        'image/pjpeg',
-        'image/png',
-        'image/gif',
-        'image/webp',
-        'image/avif',
-        'image/bmp',
-        'image/x-icon',
-        'image/vnd.microsoft.icon',
+    private const PATH = '/img.php';
+    private const WINDOW_SECONDS = 21600;
+    private const MAX_URL_LENGTH = 2048;
+    private const MAX_REDIRECTS = 3;
+    private const TOTAL_SECONDS = 12.0;
+    private const CONNECT_SECONDS = 4;
+    private const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+    private const BLOCKED_NETWORKS = [
+        '0.0.0.0/8',
+        '10.0.0.0/8',
+        '100.64.0.0/10',
+        '127.0.0.0/8',
+        '169.254.0.0/16',
+        '172.16.0.0/12',
+        '192.0.0.0/24',
+        '192.0.2.0/24',
+        '192.88.99.0/24',
+        '192.168.0.0/16',
+        '198.18.0.0/15',
+        '198.51.100.0/24',
+        '203.0.113.0/24',
+        '224.0.0.0/4',
+        '240.0.0.0/4',
     ];
+
+    private const PUBLIC_IPV6 = '2000::/3';
+
+    private const BLOCKED_IPV6 = [
+        '2001::/23',
+        '2001:db8::/32',
+        '2002::/16',
+        '3fff::/20',
+    ];
+
+    public function __construct(private readonly ProxyConfig $proxies)
+    {
+    }
 
     public static function enabled(): bool
     {
         return Env::bool(self::ENV_ENABLED, true);
     }
 
-    public static function src(?string $url): string
+    public static function link(string $url, ?int $now = null): string
     {
-        $safe = Url::safeHttp($url);
-        if ($safe === null) {
+        $key = Secret::derive('image-proxy');
+        if ($key === null || strlen($url) > self::MAX_URL_LENGTH) {
             return '';
         }
-        if (!self::enabled()) {
-            return View::e($safe);
+
+        $expires = (intdiv($now ?? time(), self::WINDOW_SECONDS) + 2) * self::WINDOW_SECONDS;
+
+        return self::PATH . '?' . http_build_query([
+            'u' => self::encode($url),
+            'e' => $expires,
+            's' => self::signature($url, $expires, $key),
+        ], '', '&', PHP_QUERY_RFC3986);
+    }
+
+    public static function verify(mixed $encoded, mixed $expires, mixed $signature, ?int $now = null): ?string
+    {
+        if (!is_string($encoded) || !is_string($expires) || !is_string($signature)) {
+            return null;
+        }
+        if (strlen($encoded) > self::MAX_URL_LENGTH * 2 || strlen($expires) > 12 || !ctype_digit($expires)) {
+            return null;
         }
 
-        return View::e(self::ENDPOINT . '?' . http_build_query(['u' => $safe, 's' => Secret::sign('img|' . $safe)], '', '&', PHP_QUERY_RFC3986));
+        $url = base64_decode(strtr($encoded, '-_', '+/'), true);
+        $key = Secret::derive('image-proxy');
+        if (!is_string($url) || $url === '' || $key === null) {
+            return null;
+        }
+        if (!hash_equals(self::signature($url, (int) $expires, $key), $signature)) {
+            return null;
+        }
+
+        return (int) $expires > ($now ?? time()) ? $url : null;
     }
 
-    public static function verify(string $url, string $signature): bool
+    public function fetch(string $url): ?array
     {
-        return Secret::verify('img|' . $url, $signature);
-    }
-
-    public static function fetch(string $url): array
-    {
+        $deadline = microtime(true) + self::TOTAL_SECONDS;
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
-            $safe = Url::safeHttp($url);
-            if ($safe === null) {
-                return ['error' => 'Invalid image URL.', 'status' => 400];
+            $target = self::target($url);
+            if ($target === null) {
+                return null;
             }
-
-            $parts = parse_url($safe);
-            $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
-            $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
-            $port = isset($parts['port']) ? (int) $parts['port'] : ($scheme === 'https' ? 443 : 80);
-            $ip = self::resolvePublic($host);
-            if ($ip === null) {
-                return ['error' => 'Image host is not allowed.', 'status' => 403];
+            $response = $this->request($target, $deadline - microtime(true));
+            if ($response === null) {
+                return null;
             }
-
-            $result = self::request($safe, $host, $port, $ip);
-            if (isset($result['redirect'])) {
-                $url = self::absolute($safe, $result['redirect']);
+            if ($response['redirect'] !== '') {
+                $url = $response['redirect'];
                 continue;
             }
 
-            return $result;
+            $type = $response['status'] === 200 ? self::imageType($response['body']) : null;
+
+            return $type === null ? null : ['type' => $type, 'body' => $response['body']];
         }
 
-        return ['error' => 'Too many redirects.', 'status' => 502];
+        return null;
     }
 
-    public static function isPublicIp(string $ip): bool
+    public static function target(string $url): ?array
     {
-        $flags = defined('FILTER_FLAG_GLOBAL_RANGE')
-            ? FILTER_FLAG_GLOBAL_RANGE
-            : FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
-        if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false) {
-            return false;
-        }
-
-        $lower = strtolower($ip);
-        if (str_starts_with($lower, '::ffff:') || str_starts_with($lower, '64:ff9b:') || str_starts_with($lower, '2002:')) {
-            return false;
-        }
-
-        return true;
-    }
-
-    public static function resolvePublic(string $host): ?string
-    {
-        if ($host === '') {
+        if (strlen($url) > self::MAX_URL_LENGTH || Url::safeHttp($url) !== $url) {
             return null;
         }
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            return self::isPublicIp($host) ? $host : null;
-        }
-        if (str_ends_with($host, '.localhost') || $host === 'localhost' || !str_contains($host, '.')) {
+        $parts = parse_url($url);
+        $host = trim((string) ($parts['host'] ?? ''), '[]');
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+        if ($host === '' || $port !== ($scheme === 'https' ? 443 : 80)) {
             return null;
         }
 
-        $ips = [];
-        $records = @dns_get_record($host, DNS_A | DNS_AAAA);
-        foreach (is_array($records) ? $records : [] as $record) {
-            if (isset($record['ip'])) {
-                $ips[] = (string) $record['ip'];
-            } elseif (isset($record['ipv6'])) {
-                $ips[] = (string) $record['ipv6'];
-            }
-        }
-        if ($ips === []) {
-            $ips = @gethostbynamel($host) ?: [];
-        }
-        if ($ips === []) {
+        $addresses = self::resolve($host);
+        if ($addresses === []) {
             return null;
         }
-
-        foreach ($ips as $ip) {
-            if (!self::isPublicIp($ip)) {
+        foreach ($addresses as $address) {
+            if (!self::isPublicAddress($address)) {
                 return null;
             }
         }
 
-        foreach ($ips as $ip) {
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-                return $ip;
-            }
-        }
-
-        return $ips[0];
+        return ['url' => $url, 'port' => $port, 'address' => $addresses[0]];
     }
 
-    private static function request(string $url, string $host, int $port, string $ip): array
+    public static function isPublicAddress(string $address): bool
     {
-        $handle = curl_init($url);
-        if ($handle === false) {
-            return ['error' => 'Image request failed.', 'status' => 502];
+        $packed = @inet_pton($address);
+        if ($packed === false) {
+            return false;
+        }
+        if (strlen($packed) === 4) {
+            return !self::inAny($packed, self::BLOCKED_NETWORKS);
         }
 
-        $pinned = str_contains($ip, ':') ? '[' . $ip . ']' : $ip;
-        $type = '';
-        $location = null;
-        $tooLarge = false;
-        $body = '';
+        return self::inAny($packed, [self::PUBLIC_IPV6]) && !self::inAny($packed, self::BLOCKED_IPV6);
+    }
 
-        curl_setopt_array($handle, [
-            CURLOPT_RETURNTRANSFER => false,
+    public static function imageType(string $body): ?string
+    {
+        $brand = substr($body, 4, 4) === 'ftyp' ? substr($body, 8, 4) : '';
+
+        return match (true) {
+            str_starts_with($body, "\xFF\xD8\xFF") => 'image/jpeg',
+            str_starts_with($body, "\x89PNG\r\n\x1A\n") => 'image/png',
+            str_starts_with($body, 'GIF87a'), str_starts_with($body, 'GIF89a') => 'image/gif',
+            str_starts_with($body, 'RIFF') && substr($body, 8, 4) === 'WEBP' => 'image/webp',
+            in_array($brand, ['avif', 'avis'], true) => 'image/avif',
+            str_starts_with($body, "\x00\x00\x01\x00") => 'image/x-icon',
+            str_starts_with($body, 'BM') && strlen($body) > 26 && substr($body, 6, 4) === "\0\0\0\0" => 'image/bmp',
+            default => null,
+        };
+    }
+
+    private function request(array $target, float $remaining): ?array
+    {
+        if ($remaining <= 0.1) {
+            return null;
+        }
+        $handle = curl_init($target['url']);
+        if ($handle === false) {
+            return null;
+        }
+
+        $address = str_contains($target['address'], ':') ? '[' . $target['address'] . ']' : $target['address'];
+        $body = '';
+        $options = [
             CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_TIMEOUT => 15,
-            CURLOPT_CONNECTTIMEOUT => 6,
-            CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $pinned],
+            CURLOPT_CONNECT_TO => ['::' . $address . ':' . $target['port']],
+            CURLOPT_TIMEOUT_MS => (int) ($remaining * 1000),
+            CURLOPT_CONNECTTIMEOUT => self::CONNECT_SECONDS,
+            CURLOPT_LOW_SPEED_LIMIT => 1024,
+            CURLOPT_LOW_SPEED_TIME => 5,
+            CURLOPT_MAXFILESIZE => self::MAX_BYTES,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_ENCODING => '',
+            CURLOPT_PROXY => '',
+            CURLOPT_CAINFO => CaBundle::getSystemCaRootBundlePath(),
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_CAINFO => \Composer\CaBundle\CaBundle::getSystemCaRootBundlePath(),
-            CURLOPT_HTTPHEADER => [
-                'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-                'Accept: image/avif,image/webp,image/png,image/*;q=0.8,*/*;q=0.5',
-                'Accept-Language: en-US,en;q=0.9',
-            ],
-            CURLOPT_HEADERFUNCTION => static function ($curl, string $line) use (&$type, &$location): int {
-                $pos = strpos($line, ':');
-                if ($pos !== false) {
-                    $name = strtolower(trim(substr($line, 0, $pos)));
-                    $value = trim(substr($line, $pos + 1));
-                    if ($name === 'content-type') {
-                        $type = strtolower(trim(explode(';', $value)[0]));
-                    } elseif ($name === 'location') {
-                        $location = $value;
-                    }
-                }
-
-                return strlen($line);
-            },
-            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$body, &$tooLarge): int {
+            CURLOPT_USERAGENT => self::USER_AGENT,
+            CURLOPT_HTTPHEADER => ['Accept: image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8'],
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
                 if (strlen($body) + strlen($chunk) > self::MAX_BYTES) {
-                    $tooLarge = true;
-
                     return 0;
                 }
                 $body .= $chunk;
 
                 return strlen($chunk);
             },
-        ]);
+        ];
 
-        curl_exec($handle);
-        $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
-        $errno = curl_errno($handle);
+        curl_setopt_array($handle, $this->proxies->apply($options));
+        $ok = curl_exec($handle);
+        $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+        $redirect = $status >= 300 && $status < 400 ? (string) curl_getinfo($handle, CURLINFO_REDIRECT_URL) : '';
+        if ($ok === false && $redirect === '') {
+            return null;
+        }
 
-        if ($tooLarge) {
-            return ['error' => 'Image is too large.', 'status' => 413];
+        return ['status' => $status, 'redirect' => $redirect, 'body' => $body];
+    }
+
+    private static function resolve(string $host): array
+    {
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return [$host];
         }
-        if ($status >= 300 && $status < 400 && is_string($location) && $location !== '') {
-            return ['redirect' => $location];
+        if (preg_match('/^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]*\.?$/i', $host) !== 1) {
+            return [];
         }
-        if ($errno !== 0 || $status !== 200) {
-            return ['error' => 'Image could not be loaded.', 'status' => 502];
-        }
-        if (!in_array($type, self::TYPES, true)) {
-            $sniffed = self::sniff($body);
-            if ($sniffed === null) {
-                return ['error' => 'Not an image.', 'status' => 415];
+
+        $addresses = @gethostbynamel($host) ?: [];
+        if ($addresses === []) {
+            foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $record) {
+                if (isset($record['ipv6'])) {
+                    $addresses[] = $record['ipv6'];
+                }
             }
-            $type = $sniffed;
         }
 
-        return ['type' => $type === 'image/jpg' || $type === 'image/pjpeg' ? 'image/jpeg' : $type, 'body' => $body];
+        return $addresses;
     }
 
-    private static function sniff(string $body): ?string
+    private static function inAny(string $packed, array $networks): bool
     {
-        return match (true) {
-            str_starts_with($body, "\xFF\xD8\xFF") => 'image/jpeg',
-            str_starts_with($body, "\x89PNG\r\n\x1A\n") => 'image/png',
-            str_starts_with($body, 'GIF87a'), str_starts_with($body, 'GIF89a') => 'image/gif',
-            str_starts_with($body, 'RIFF') && substr($body, 8, 4) === 'WEBP' => 'image/webp',
-            substr($body, 4, 8) === 'ftypavif' => 'image/avif',
-            default => null,
-        };
+        foreach ($networks as $network) {
+            [$base, $bits] = explode('/', $network);
+            $base = (string) inet_pton($base);
+            $bits = (int) $bits;
+            if (strlen($base) !== strlen($packed)) {
+                continue;
+            }
+            $bytes = intdiv($bits, 8);
+            $mask = 0xFF << (8 - $bits % 8) & 0xFF;
+            if (
+                substr($base, 0, $bytes) === substr($packed, 0, $bytes)
+                && ($bits % 8 === 0 || (ord($base[$bytes]) & $mask) === (ord($packed[$bytes]) & $mask))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    private static function absolute(string $base, string $location): string
+    private static function signature(string $url, int $expires, string $key): string
     {
-        if (preg_match('#^https?://#i', $location) === 1) {
-            return $location;
-        }
-        $parts = parse_url($base);
-        $origin = ($parts['scheme'] ?? 'https') . '://' . ($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '');
-        if (str_starts_with($location, '//')) {
-            return ($parts['scheme'] ?? 'https') . ':' . $location;
-        }
-        if (str_starts_with($location, '/')) {
-            return $origin . $location;
-        }
-        $path = (string) ($parts['path'] ?? '/');
-        $dir = substr($path, 0, (int) strrpos($path, '/') + 1);
+        return self::encode(hash_hmac('sha256', $expires . '|' . $url, $key, true));
+    }
 
-        return $origin . ($dir !== '' ? $dir : '/') . $location;
+    private static function encode(string $value): string
+    {
+        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
     }
 }

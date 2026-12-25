@@ -1048,6 +1048,19 @@ a.page-btn:hover {
     font-variant-numeric: tabular-nums;
 }
 
+.infobox-hero.is-long {
+    font-size: 22px;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+}
+
+.infobox-swatch {
+    display: block;
+    width: 100%;
+    height: 110px;
+    border-bottom: 1px solid var(--border);
+}
+
 .infobox-extract {
     margin: 12px 0 0;
     color: var(--text-2);
@@ -1741,6 +1754,26 @@ a.page-btn:hover {
     outline-offset: 2px;
 }
 
+.combine {
+    margin-top: 22px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+}
+
+.combine .toggle {
+    padding: 0;
+}
+
+.combine-engines {
+    margin: 18px 0 0;
+    padding: 0;
+    border: 0;
+}
+
+.combine:has(input[name="combine"]:not(:checked)) .combine-engines {
+    display: none;
+}
+
 .save-bar {
     position: sticky;
     bottom: 0;
@@ -1834,6 +1867,13 @@ a.page-btn:hover {
         max-height: none;
         border-bottom: 0;
         border-right: 1px solid var(--border);
+    }
+
+    .infobox-swatch {
+        width: 180px;
+        height: 100%;
+        border-right: 1px solid var(--border);
+        border-bottom: 0;
     }
 
     .infobox-media:empty {
@@ -1944,6 +1984,13 @@ a.page-btn:hover {
 
     .infobox {
         display: block;
+    }
+
+    .infobox-swatch {
+        width: 100%;
+        height: 110px;
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
     }
 
     .infobox-media {

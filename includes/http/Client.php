@@ -18,6 +18,8 @@ final class HttpClient
 
     private ProxyConfig $proxies;
 
+    private bool $scheduling = false;
+
     public function __construct(?ProxyConfig $proxies = null)
     {
         $this->proxies = $proxies ?? ProxyConfig::fromEnvironment();
@@ -26,44 +28,113 @@ final class HttpClient
     public function send(HttpRequest $request): HttpResponse
     {
         $handle = $this->createHandle($request);
-        $body = curl_exec($handle);
-        $response = $this->toResponse($handle, $body);
+        if ($this->scheduling && \Fiber::getCurrent() !== null) {
+            $body = \Fiber::suspend($handle);
+        } else {
+            $body = curl_exec($handle);
+        }
 
-        return $response;
+        return $this->toResponse($handle, $body);
     }
 
-    public function requestMany(array $requests): array
+    public function pause(int $microseconds): void
     {
-        if ($requests === []) {
-            return [];
+        if ($this->scheduling && \Fiber::getCurrent() !== null) {
+            \Fiber::suspend(microtime(true) + $microseconds / 1000000);
+
+            return;
+        }
+
+        usleep($microseconds);
+    }
+
+    public function parallel(array $tasks, ?callable $enough = null): array
+    {
+        if ($this->scheduling) {
+            throw new \LogicException('Parallel requests cannot be nested.');
         }
 
         $multi = curl_multi_init();
-        $handles = [];
+        $started = microtime(true);
+        $fibers = [];
+        $settled = [];
+        $active = [];
+        $sleeping = [];
+        $this->scheduling = true;
 
-        foreach ($requests as $id => $request) {
-            $handle = $this->createHandle($request);
-            $handles[$id] = $handle;
-            curl_multi_add_handle($multi, $handle);
-        }
+        $advance = static function (int|string $id, mixed $value = null) use (&$fibers, &$settled, &$active, &$sleeping, $multi): void {
+            $fiber = $fibers[$id];
+            try {
+                $signal = $fiber->isStarted() ? $fiber->resume($value) : $fiber->start();
+            } catch (\Throwable $error) {
+                $settled[$id] = ['value' => null, 'error' => $error];
 
-        do {
-            $status = curl_multi_exec($multi, $running);
-            if ($running) {
-                curl_multi_select($multi, 1.0);
+                return;
             }
-        } while ($running && $status === CURLM_OK);
+            if ($fiber->isTerminated()) {
+                $settled[$id] = ['value' => $fiber->getReturn(), 'error' => null];
+            } elseif ($signal instanceof \CurlHandle) {
+                $active[spl_object_id($signal)] = [$id, $signal];
+                curl_multi_add_handle($multi, $signal);
+            } else {
+                $sleeping[$id] = (float) $signal;
+            }
+        };
 
-        $responses = [];
-        foreach ($handles as $id => $handle) {
-            $body = curl_multi_getcontent($handle);
-            $responses[$id] = $this->toResponse($handle, $body);
-            curl_multi_remove_handle($multi, $handle);
+        try {
+            foreach ($tasks as $id => $task) {
+                $fibers[$id] = new \Fiber($task);
+                $advance($id);
+            }
+
+            while (count($settled) < count($fibers)) {
+                if ($enough !== null && $enough($settled, microtime(true) - $started)) {
+                    break;
+                }
+
+                foreach ($sleeping as $id => $wakeAt) {
+                    if ($wakeAt <= microtime(true)) {
+                        unset($sleeping[$id]);
+                        $advance($id);
+                    }
+                }
+
+                if ($active === []) {
+                    if ($sleeping !== []) {
+                        usleep(5000);
+                    }
+                    continue;
+                }
+
+                curl_multi_exec($multi, $running);
+                $finished = false;
+                while (($info = curl_multi_info_read($multi)) !== false) {
+                    $finished = true;
+                    $handle = $info['handle'];
+                    [$id] = $active[spl_object_id($handle)];
+                    unset($active[spl_object_id($handle)]);
+                    $body = $info['result'] === CURLE_OK ? (string) curl_multi_getcontent($handle) : false;
+                    curl_multi_remove_handle($multi, $handle);
+                    $advance($id, $body);
+                }
+                if (!$finished && curl_multi_select($multi, $sleeping === [] ? 0.1 : 0.02) === -1) {
+                    usleep(5000);
+                }
+            }
+        } finally {
+            foreach ($active as [, $handle]) {
+                curl_multi_remove_handle($multi, $handle);
+            }
+            curl_multi_close($multi);
+            $this->scheduling = false;
         }
 
-        curl_multi_close($multi);
+        $outcomes = [];
+        foreach (array_keys($tasks) as $id) {
+            $outcomes[$id] = $settled[$id] ?? ['value' => null, 'error' => new \RuntimeException('Timed out.')];
+        }
 
-        return $responses;
+        return $outcomes;
     }
 
     public function headersFor(HttpRequest $request): array
@@ -142,7 +213,9 @@ final class HttpClient
             $options[CURLOPT_COOKIE] = $request->cookie;
         }
 
-        $options = $this->proxies->apply($options);
+        if (!$request->direct) {
+            $options = $this->proxies->apply($options);
+        }
 
         curl_setopt_array($handle, $options);
         foreach ($this->cookieJar as $line) {

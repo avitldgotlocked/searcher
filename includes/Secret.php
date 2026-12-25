@@ -8,52 +8,73 @@ final class Secret
 {
     public const ENV = 'SEARCHER_SECRET';
 
+    private const FILE = 'secret.key';
+    private const BYTES = 32;
+
     private static ?string $key = null;
 
-    public static function key(): string
+    public static function available(): bool
     {
-        if (self::$key !== null) {
-            return self::$key;
-        }
+        return self::key() !== '';
+    }
 
-        $fromEnv = Env::get(self::ENV);
-        if ($fromEnv !== '') {
-            return self::$key = hash('sha256', 'searcher|' . $fromEnv, true);
-        }
+    public static function derive(string $purpose): ?string
+    {
+        $key = self::key();
 
-        $cache = Cache::shared();
-        $path = $cache->dir() . DIRECTORY_SEPARATOR . 'secret.key';
-        $stored = @file_get_contents($path);
-        if (is_string($stored) && strlen($stored) === 32) {
-            return self::$key = $stored;
-        }
-
-        if ($cache->writable()) {
-            $fresh = random_bytes(32);
-            $handle = @fopen($path, 'x');
-            if ($handle !== false) {
-                fwrite($handle, $fresh);
-                fclose($handle);
-                @chmod($path, 0600);
-
-                return self::$key = $fresh;
-            }
-            $stored = @file_get_contents($path);
-            if (is_string($stored) && strlen($stored) === 32) {
-                return self::$key = $stored;
-            }
-        }
-
-        return self::$key = hash('sha256', 'searcher-fallback|' . __DIR__ . '|' . php_uname('n'), true);
+        return $key === '' ? null : hash_hmac('sha256', 'searcher:' . $purpose, $key, true);
     }
 
     public static function sign(string $value, int $length = 32): string
     {
-        return substr(hash_hmac('sha256', $value, self::key()), 0, $length);
+        $key = self::key();
+
+        return $key === '' ? '' : substr(hash_hmac('sha256', $value, $key), 0, $length);
     }
 
-    public static function verify(string $value, string $signature, int $length = 32): bool
+    private static function key(): string
     {
-        return strlen($signature) === $length && hash_equals(self::sign($value, $length), $signature);
+        return self::$key ??= self::load();
+    }
+
+    private static function load(): string
+    {
+        $configured = Env::get(self::ENV);
+        if ($configured !== '') {
+            return hash('sha256', 'searcher|' . $configured, true);
+        }
+
+        $cache = Cache::shared();
+        if (!$cache->writable()) {
+            return '';
+        }
+        $path = $cache->dir() . DIRECTORY_SEPARATOR . self::FILE;
+        $handle = @fopen($path, 'c+b');
+        if ($handle === false) {
+            return '';
+        }
+
+        try {
+            if (!flock($handle, LOCK_EX)) {
+                return '';
+            }
+            $stored = (string) stream_get_contents($handle);
+            if (strlen($stored) === self::BYTES) {
+                return $stored;
+            }
+            $fresh = random_bytes(self::BYTES);
+            ftruncate($handle, 0);
+            rewind($handle);
+            if (fwrite($handle, $fresh) !== self::BYTES || !fflush($handle)) {
+                ftruncate($handle, 0);
+
+                return '';
+            }
+            @chmod($path, 0600);
+
+            return $fresh;
+        } finally {
+            fclose($handle);
+        }
     }
 }

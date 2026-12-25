@@ -28,14 +28,19 @@ final class ResultMerger
 
         foreach ($sequence as $engineIndex => $engineId) {
             $rank = 0;
+            $seen = [];
             foreach ($byEngine[$engineId] ?? [] as $result) {
                 if (!$result instanceof SearchResult || $result->url === '') {
                     continue;
                 }
-                $rank++;
                 $key = Url::normalize($result->url);
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $rank++;
                 if (isset($merged[$key])) {
-                    $merged[$key] = $merged[$key]->withAddedSource((string) $engineId);
+                    $merged[$key] = $merged[$key]->withFallbackSnippet($result->snippet)->withAddedSource((string) $engineId);
                 } else {
                     $merged[$key] = $result->withAddedSource((string) $engineId);
                     $scores[$key] = 0.0;

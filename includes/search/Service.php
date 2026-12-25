@@ -13,6 +13,11 @@ final class SearchService
     public const CATEGORY_NEWS = 'news';
     public const CATEGORY_FORUMS = 'forums';
 
+    private const SOFT_DEADLINE_SECONDS = 8.0;
+    private const INFOBOX_GRACE_SECONDS = 5.0;
+    private const INFOBOX_TASK = 'infobox';
+    private const ENGINE_TASK = 'engine:';
+
     public const CATEGORIES = [
         self::CATEGORY_GENERAL,
         self::CATEGORY_IMAGES,
@@ -35,7 +40,7 @@ final class SearchService
         private readonly array $newsEngines = [],
         private readonly array $forumEngines = [],
         private readonly string $newsPrimary = Engines::BING,
-        private readonly array $extraEngines = [],
+        private readonly array $combineEngines = [],
         private readonly ?Cache $cache = null,
         private readonly int $cacheTtl = 0,
         private readonly ?EngineStats $stats = null,
@@ -58,7 +63,7 @@ final class SearchService
             Engines::newsCatalog(),
             Engines::forumCatalog(Settings::forumEngines()),
             Settings::newsEngine(),
-            Settings::extraEngines(),
+            Settings::combine() ? Settings::combineEngines() : [],
             Cache::shared(),
             Cache::queryTtl(),
             EngineStats::shared(),
@@ -162,56 +167,35 @@ final class SearchService
     private function fromLive(string $query, string $engineId, int $page, string $category): array
     {
         $engines = $this->enginesFor($engineId, $category);
-        $timeSupported = $this->timeSupported($engines);
-        $cacheKey = $this->cacheKey($query, $page, $category, array_keys($engines));
-
-        $cached = $this->cacheTtl > 0 && $this->cache !== null
-            ? $this->cache->get($cacheKey, [SearchResult::class])
-            : null;
-        if (is_array($cached) && isset($cached['results'], $cached['primary'])) {
-            $infobox = null;
-            if ($this->wantsInfobox($category)) {
-                try {
-                    $infobox = $this->infobox->fetch($this->http, $query);
-                } catch (\Throwable) {
-                }
-            }
-
-            return $cached + [
-                'query' => $query,
-                'page' => $page,
-                'category' => $category,
-                'infobox' => $infobox,
-                'source' => 'cache',
-                'timeRange' => SearchContext::timeRange(),
-                'timeSupported' => $timeSupported,
-            ];
+        $tasks = [];
+        foreach ($engines as $id => $engine) {
+            $tasks[self::ENGINE_TASK . $id] = fn (): array => $this->attempt((string) $id, $engine, $query, $page, $category);
         }
-
-        $plan = null;
-        $infoboxRequests = [];
         if ($this->wantsInfobox($category)) {
-            $plan = $this->infobox->plan($query);
-            foreach ($plan['pending'] as $index => $item) {
-                if (($item['request'] ?? null) instanceof HttpRequest) {
-                    $infoboxRequests[$index] = $item['request'];
-                }
-            }
+            $tasks[self::INFOBOX_TASK] = fn (): ?Infobox => $this->infobox->fetch($this->http, $query);
         }
 
-        [$attempts, $infoboxResponses] = $this->runEngines($engines, $query, $page, $infoboxRequests);
+        $outcomes = $this->http->parallel($tasks, self::enough(count($engines)));
+        $infobox = $outcomes[self::INFOBOX_TASK]['value'] ?? null;
 
         $byEngine = [];
         $errors = [];
         $lastPageHint = null;
-        foreach ($attempts as $id => $attempt) {
+        $cached = true;
+        foreach ($engines as $id => $engine) {
+            $attempt = $outcomes[self::ENGINE_TASK . $id]['value'] ?? null;
+            if ($attempt === null) {
+                $attempt = self::failure($engine->label() . ' took too long.');
+                $this->stats?->record((string) $id, false, $attempt['error']);
+            }
+            $cached = $cached && !empty($attempt['cached']);
             if ($attempt['error'] !== null) {
                 $errors[$id] = $attempt['error'];
                 continue;
             }
             $byEngine[$id] = $attempt['results'];
-            if ($id === $engineId) {
-                $lastPageHint = $attempt['lastPage'];
+            if ($category !== self::CATEGORY_FORUMS) {
+                $lastPageHint = max($lastPageHint ?? 0, (int) $attempt['lastPage']);
             }
         }
 
@@ -221,8 +205,8 @@ final class SearchService
             $fallbackId = Settings::normalizeFallback($this->fallback);
             if (!isset($engines[$fallbackId])) {
                 $fallbackEngine = $this->resolveEngine($fallbackId, $category);
-                [$retry] = $this->runEngines([$fallbackId => $fallbackEngine], $query, $page);
-                $attempt = $retry[$fallbackId];
+                $engines[$fallbackId] = $fallbackEngine;
+                $attempt = $this->attempt($fallbackId, $fallbackEngine, $query, $page, $category);
                 if ($attempt['error'] !== null) {
                     $errors[$fallbackId] = $attempt['error'];
                 } else {
@@ -238,22 +222,35 @@ final class SearchService
             $usedPrimary = (string) array_key_first($byEngine);
         }
 
-        $infobox = $plan !== null ? $this->infobox->complete($this->http, $query, $plan, $infoboxResponses) : null;
-
-        $outcome = $this->outcome($query, $usedPrimary, $page, $category, $byEngine, $errors, $fallbackUsed, $lastPageHint);
-        if ($outcome['results'] !== [] && $this->cacheTtl > 0 && $this->cache !== null) {
-            $this->cache->set($cacheKey, $outcome, $this->cacheTtl);
-        }
-
-        return $outcome + [
+        return $this->outcome($query, $usedPrimary, $page, $category, $byEngine, $errors, $fallbackUsed, $lastPageHint) + [
             'query' => $query,
             'page' => $page,
             'category' => $category,
             'infobox' => $infobox,
-            'source' => 'live',
+            'source' => $cached ? 'cache' : 'live',
             'timeRange' => SearchContext::timeRange(),
-            'timeSupported' => $timeSupported,
+            'timeSupported' => $this->timeSupported($engines),
         ];
+    }
+
+    private static function enough(int $engineCount): \Closure
+    {
+        return static function (array $settled, float $elapsed) use ($engineCount): bool {
+            unset($settled[self::INFOBOX_TASK]);
+            if (count($settled) === $engineCount) {
+                return $elapsed >= self::INFOBOX_GRACE_SECONDS;
+            }
+            if ($elapsed < self::SOFT_DEADLINE_SECONDS) {
+                return false;
+            }
+            foreach ($settled as $outcome) {
+                if (($outcome['value']['results'] ?? []) !== []) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
     }
 
     private function enginesFor(string $engineId, string $category): array
@@ -261,17 +258,80 @@ final class SearchService
         if ($category === self::CATEGORY_FORUMS) {
             return $this->forumEngines !== [] ? $this->forumEngines : Engines::forumCatalog();
         }
-
-        $engines = [$engineId => $this->resolveEngine($engineId, $category)];
-        if ($category === self::CATEGORY_GENERAL) {
-            foreach ($this->extraEngines as $extraId) {
-                if (is_string($extraId) && isset($this->engines[$extraId]) && !isset($engines[$extraId])) {
-                    $engines[$extraId] = $this->engines[$extraId];
-                }
-            }
+        if ($category !== self::CATEGORY_GENERAL || $this->combineEngines === []) {
+            return [$engineId => $this->resolveEngine($engineId, $category)];
         }
 
-        return $engines;
+        $engines = [];
+        foreach ($this->combineEngines as $id) {
+            if (isset($this->engines[$id])) {
+                $engines[$id] = $this->engines[$id];
+            }
+        }
+        if (isset($engines[$engineId])) {
+            $engines = [$engineId => $engines[$engineId]] + $engines;
+        }
+
+        return $engines !== [] ? $engines : [$engineId => $this->resolveEngine($engineId, $category)];
+    }
+
+    private function attempt(string $id, Engine $engine, string $query, int $page, string $category): array
+    {
+        $cache = $this->cacheTtl > 0 ? $this->cache : null;
+        $key = 'engine|' . json_encode([$category, $id, $page, SearchContext::timeRange(), $this->cacheContext, $query]);
+        $cached = $cache?->get($key, [SearchResult::class]);
+        if (is_array($cached) && isset($cached['results'])) {
+            return $cached + ['cached' => true];
+        }
+
+        $started = microtime(true);
+        $attempt = $this->query($engine, $query, $page);
+        $this->stats?->record($id, $attempt['error'] === null, $attempt['error'], (int) round((microtime(true) - $started) * 1000));
+        if ($attempt['error'] === null) {
+            $cache?->set($key, $attempt, $this->cacheTtl);
+        }
+
+        return $attempt;
+    }
+
+    private function query(Engine $engine, string $query, int $page): array
+    {
+        $label = $engine->label();
+        try {
+            $response = $engine->fetch($this->http, $query, $page);
+            if (!$response->ok()) {
+                if ($response->error !== null) {
+                    error_log('Searcher: ' . $label . ': ' . $response->error);
+
+                    return self::failure($label . ' could not be reached.');
+                }
+
+                return self::failure($label . ' returned HTTP ' . $response->status . '.');
+            }
+            if ($engine->isBlocked($response->body)) {
+                return self::failure($label . ' blocked the request.');
+            }
+
+            $parsed = $engine->parse($response->body);
+            if ($parsed === []) {
+                return self::failure('No results could be parsed from ' . $label . '.');
+            }
+
+            return [
+                'results' => $parsed,
+                'error' => null,
+                'lastPage' => $engine->visibleLastPage($response->body, $page, count($parsed)),
+            ];
+        } catch (\Throwable $exception) {
+            error_log('Searcher: ' . $label . ': ' . $exception->getMessage());
+
+            return self::failure($label . ' failed.');
+        }
+    }
+
+    private static function failure(string $error): array
+    {
+        return ['results' => [], 'error' => $error, 'lastPage' => null];
     }
 
     private function timeSupported(array $engines): bool
@@ -293,102 +353,6 @@ final class SearchService
         return $this->enableInfobox && $category === self::CATEGORY_GENERAL && $this->infobox !== null;
     }
 
-    private function runEngines(array $engines, string $query, int $page, array $extraRequests = []): array
-    {
-        $attempts = [];
-        $prepared = [];
-        $sequential = [];
-        $requests = [];
-
-        foreach ($engines as $id => $engine) {
-            try {
-                $request = $engine->prepare($this->http, $query, $page);
-            } catch (\Throwable) {
-                $attempts[$id] = ['results' => [], 'error' => $engine->label() . ' failed.', 'lastPage' => null];
-                continue;
-            }
-            if ($request === null) {
-                $sequential[$id] = $engine;
-                continue;
-            }
-            $prepared[$id] = $request;
-            $requests['e:' . $id] = $request;
-        }
-        foreach ($extraRequests as $key => $request) {
-            $requests['x:' . $key] = $request;
-        }
-
-        $started = microtime(true);
-        try {
-            $responses = $requests === [] ? [] : $this->http->requestMany($requests);
-        } catch (\Throwable) {
-            $responses = [];
-        }
-
-        foreach ($prepared as $id => $request) {
-            $engine = $engines[$id];
-            $response = $responses['e:' . $id] ?? null;
-            try {
-                if (!$response instanceof HttpResponse) {
-                    throw new \RuntimeException('No response.');
-                }
-                $attempts[$id] = $this->evaluate($engine, $engine->finish($this->http, $request, $response), $page);
-            } catch (\Throwable) {
-                $attempts[$id] = ['results' => [], 'error' => $engine->label() . ' failed.', 'lastPage' => null];
-            }
-        }
-        foreach ($sequential as $id => $engine) {
-            try {
-                $attempts[$id] = $this->evaluate($engine, $engine->fetch($this->http, $query, $page), $page);
-            } catch (\Throwable) {
-                $attempts[$id] = ['results' => [], 'error' => $engine->label() . ' failed.', 'lastPage' => null];
-            }
-        }
-
-        $millis = (int) round((microtime(true) - $started) * 1000);
-        $ordered = [];
-        foreach (array_keys($engines) as $id) {
-            if (!isset($attempts[$id])) {
-                continue;
-            }
-            $ordered[$id] = $attempts[$id];
-            $this->stats?->record((string) $id, $attempts[$id]['error'] === null, $attempts[$id]['error'], $millis);
-        }
-
-        $extra = [];
-        foreach (array_keys($extraRequests) as $key) {
-            if (isset($responses['x:' . $key])) {
-                $extra[$key] = $responses['x:' . $key];
-            }
-        }
-
-        return [$ordered, $extra];
-    }
-
-    private function evaluate(Engine $engine, HttpResponse $response, int $page): array
-    {
-        if (!$response->ok()) {
-            $detail = $response->error ?? ('returned HTTP ' . $response->status . '.');
-
-            return ['results' => [], 'error' => $engine->label() . ': ' . $detail, 'lastPage' => null];
-        }
-
-        if ($engine->isBlocked($response->body)) {
-            return ['results' => [], 'error' => $engine->label() . ' blocked the request.', 'lastPage' => null];
-        }
-
-        $parsed = $engine->parse($response->body);
-        if ($parsed === []) {
-            return ['results' => [], 'error' => 'No results could be parsed from ' . $engine->label() . '.', 'lastPage' => null];
-        }
-
-        return [
-            'results' => $parsed,
-            'error' => null,
-            'lastPage' => $engine->visibleLastPage($response->body, $page, count($parsed)),
-        ];
-    }
-
     private function resolveEngine(string $engineId, string $category): Engine
     {
         if ($category === self::CATEGORY_IMAGES) {
@@ -404,19 +368,6 @@ final class SearchService
         return $this->engines[$engineId] ?? new GoogleCseEngine();
     }
 
-    private function cacheKey(string $query, int $page, string $category, array $engineIds): string
-    {
-        return 'search|' . json_encode([
-            $category,
-            $engineIds,
-            $category === self::CATEGORY_GENERAL ? Settings::normalizeFallback($this->fallback) : '',
-            $query,
-            $page,
-            SearchContext::timeRange(),
-            $this->cacheContext,
-        ]);
-    }
-
     public static function clientIp(?array $server = null): string
     {
         $server ??= $_SERVER;
@@ -424,13 +375,13 @@ final class SearchService
         if (filter_var($remote, FILTER_VALIDATE_IP) === false) {
             return '';
         }
-        if (ImageProxy::isPublicIp($remote)) {
+        if (ImageProxy::isPublicAddress($remote)) {
             return $remote;
         }
 
         $forwarded = array_reverse(array_map('trim', explode(',', (string) ($server['HTTP_X_FORWARDED_FOR'] ?? ''))));
         foreach ($forwarded as $ip) {
-            if (filter_var($ip, FILTER_VALIDATE_IP) !== false && ImageProxy::isPublicIp($ip)) {
+            if (filter_var($ip, FILTER_VALIDATE_IP) !== false && ImageProxy::isPublicAddress($ip)) {
                 return $ip;
             }
         }

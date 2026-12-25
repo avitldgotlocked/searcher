@@ -8,15 +8,15 @@ Searcher is a free and privacy respecting self-hostable meta-search engine writt
 ## Features
 
 - General, Images, News, and Forums search
-- Combine several web engines into one ranked result list
+- Optional combined search: pick several web engines and get one ranked result list
 - Time filters (past day, week, month, year) and region/language settings
 - Image proxy, so image hosts never see your IP
-- Quick answers: Wikipedia, weather, time, IP, calculator, unit and currency conversion, dictionary
+- Quick answers: Wikipedia, weather, time, IP, calculator, unit and currency conversion, translation, dictionary, colors, passwords and UUIDs
 - `!bang` shortcuts to other sites and tabs
 - Autocomplete, including browser search-bar suggestions
 - Settings stored in your browser, with a link to move them to another device
 - Send requests through proxies to bypass restrictions
-- Host configurable defaults, caching, rate limits, and a health check
+- Host configurable defaults, encrypted caching, rate limits, and a health check
 
 ## Instances
 

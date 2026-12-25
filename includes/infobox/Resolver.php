@@ -8,7 +8,12 @@ final class InfoboxResolver
 {
     private const NONE = '__none__';
 
-    private const UNCACHED = [TimeInfobox::class, IpInfobox::class];
+    private const CACHEABLE = [
+        TranslateInfobox::class,
+        DictionaryInfobox::class,
+        WeatherInfobox::class,
+        WikipediaInfobox::class,
+    ];
 
     public function __construct(
         private readonly array $sources,
@@ -24,9 +29,11 @@ final class InfoboxResolver
 
         return new self([
             new IpInfobox($clientIp),
+            new ColorInfobox(),
+            new GeneratorInfobox(),
             new CalculatorInfobox(),
-            new UnitInfobox(),
-            new CurrencyInfobox(),
+            new ConvertInfobox(),
+            TranslateInfobox::fromEnvironment(),
             new DictionaryInfobox(),
             new WeatherInfobox($language),
             new TimeInfobox($now ?? 0, $language),
@@ -34,101 +41,41 @@ final class InfoboxResolver
         ], Cache::shared(), Cache::queryTtl(), $language);
     }
 
-    public function plan(string $query): array
+    public function fetch(HttpClient $http, string $query): ?Infobox
     {
-        $pending = [];
         foreach ($this->sources as $source) {
             if (!$source->matches($query)) {
                 continue;
             }
 
-            $request = $source->request($query);
-            if ($request === null && $pending === []) {
-                $box = $source->resolve(new HttpClient(), $query, null);
-                if ($box instanceof Infobox) {
-                    return ['box' => $box, 'pending' => []];
-                }
-                continue;
+            $cache = $this->ttl > 0 && in_array($source::class, self::CACHEABLE, true) ? $this->cache : null;
+            $key = 'infobox|' . $source::class . '|' . $this->language . '|' . $query;
+            $cached = $cache?->get($key, [Infobox::class]);
+            if ($cached instanceof Infobox) {
+                return $cached;
             }
-
-            $cached = $this->cached($source, $query);
             if ($cached === self::NONE) {
                 continue;
             }
-            if ($cached instanceof Infobox) {
-                if ($pending === []) {
-                    return ['box' => $cached, 'pending' => []];
-                }
-                $pending[] = ['source' => $source, 'request' => null, 'box' => $cached];
-                break;
-            }
 
-            $pending[] = ['source' => $source, 'request' => $request];
-        }
-
-        return ['box' => null, 'pending' => $pending];
-    }
-
-    public function complete(HttpClient $http, string $query, array $plan, array $responses): ?Infobox
-    {
-        if ($plan['box'] instanceof Infobox) {
-            return $plan['box'];
-        }
-
-        foreach ($plan['pending'] as $index => $item) {
-            if (isset($item['box']) && $item['box'] instanceof Infobox) {
-                return $item['box'];
-            }
-            $source = $item['source'];
+            $response = null;
             try {
-                $box = $source->resolve($http, $query, $responses[$index] ?? null);
+                $request = $source->request($query);
+                $response = $request === null ? null : $http->send($request);
+                $box = $source->resolve($http, $query, $response);
             } catch (\Throwable) {
-                $box = null;
+                continue;
             }
-            $this->remember($source, $query, $box);
             if ($box instanceof Infobox) {
+                $cache?->set($key, $box, $this->ttl);
+
                 return $box;
+            }
+            if ($response !== null && ($response->ok() || $response->status === 404)) {
+                $cache?->set($key, self::NONE, $this->ttl);
             }
         }
 
         return null;
-    }
-
-    public function fetch(HttpClient $http, string $query): ?Infobox
-    {
-        $plan = $this->plan($query);
-        $responses = [];
-        foreach ($plan['pending'] as $index => $item) {
-            if (($item['request'] ?? null) instanceof HttpRequest) {
-                try {
-                    $responses[$index] = $http->send($item['request']);
-                } catch (\Throwable) {
-                }
-            }
-        }
-
-        return $this->complete($http, $query, $plan, $responses);
-    }
-
-    private function cached(InfoboxSource $source, string $query): mixed
-    {
-        if ($this->cache === null || $this->ttl <= 0 || in_array($source::class, self::UNCACHED, true)) {
-            return null;
-        }
-
-        return $this->cache->get($this->key($source, $query), [Infobox::class]);
-    }
-
-    private function remember(InfoboxSource $source, string $query, ?Infobox $box): void
-    {
-        if ($this->cache === null || $this->ttl <= 0 || in_array($source::class, self::UNCACHED, true)) {
-            return;
-        }
-        $this->cache->set($this->key($source, $query), $box ?? self::NONE, $this->ttl);
-    }
-
-    private function key(InfoboxSource $source, string $query): string
-    {
-        return 'infobox|' . $source::class . '|' . $this->language . '|' . strtolower(trim($query));
     }
 }
